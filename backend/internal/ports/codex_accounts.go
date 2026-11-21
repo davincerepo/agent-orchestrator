@@ -40,9 +40,18 @@ type CodexCapacityObservation struct {
 	ResetCredits      *domain.CodexResetCreditsSummary
 	ObservedAt        time.Time
 	Partial           bool
+	// WindowHelloEvidence preserves complete canonical-group evidence before
+	// display normalization folds duplicate groups or drops malformed windows.
+	WindowHelloEvidence *CodexWindowHelloEvidence `json:"-"`
 	// AutoResumeResetsAt retains a safe rolling deadline before display
 	// normalization discards quota-kind and completeness information.
 	AutoResumeResetsAt *time.Time `json:"-"`
+}
+
+// CodexWindowHelloEvidence is request evidence, never a cached admission fact.
+type CodexWindowHelloEvidence struct {
+	CanonicalGroup bool
+	Complete       bool
 }
 
 // CodexUsageObservation is the deliberately small, display-safe subset of

@@ -41,6 +41,7 @@ type CodexAccountsController struct{ Svc CodexAccountService }
 
 // Register adds request-timeout-bound Codex account routes.
 func (c *CodexAccountsController) Register(r chi.Router) {
+	r.Post("/agents/codex/window-hello", c.windowHello)
 	r.Get("/agents/codex/accounts", c.list)
 	r.Post("/agents/codex/accounts/ensure", c.ensure)
 	r.Post("/agents/codex/accounts/{accountId}/reset-credit/consume", c.consumeResetCredit)

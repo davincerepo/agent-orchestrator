@@ -64,6 +64,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	r.Use(caller.Middleware)
 	r.Use(requestLogger(log, deps.Telemetry))
 	r.Use(recoverTelemetry(log, deps.Telemetry))
+	r.Use(windowHelloControlMiddleware)
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.
@@ -440,6 +441,16 @@ func localControlRequest(r *http.Request) bool {
 		return ip.IsLoopback()
 	}
 	return false
+}
+
+func windowHelloControlMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/agents/codex/window-hello" && !localControlRequest(r) {
+			envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "LOCAL_CONTROL_REQUIRED", "A local native control request is required", nil)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // daemonProbePayload is shared by /healthz and /readyz. Dependency

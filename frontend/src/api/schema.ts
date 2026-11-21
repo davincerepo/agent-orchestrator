@@ -738,6 +738,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/codex/window-hello": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a guarded fixed hello for the expected active Codex account (native local control only; no automatic retries) */
+        post: operations["sendCodexWindowHello"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/install-jobs": {
         parameters: {
             query?: never;
@@ -6112,6 +6129,24 @@ export interface components {
             availableCount: number;
             /** Format: date-time */
             nearestExpiresAt?: null | string;
+        };
+        CodexWindowHelloRequest: {
+            expectedActiveAccountId: string;
+        };
+        CodexWindowHelloResponse: {
+            accountId: string;
+            /** @enum {string} */
+            dispatchState: "not_dispatched" | "may_have_dispatched" | "completed";
+            /** Format: date-time */
+            finishedAt: string;
+            /** @enum {string} */
+            outcome: "sent" | "unsupported" | "not_ready" | "account_changed" | "unknown" | "exhausted" | "not_due" | "send_failed" | "timed_out" | "cancelled";
+            /** Format: date-time */
+            processStartedAt?: string;
+            /** Format: date-time */
+            quotaCheckedAt?: string;
+            /** @enum {string} */
+            reasonCode: "hello_completed" | "native_surface_unsupported" | "auth_method_unsupported" | "managed_binary_unavailable" | "native_surface_unknown" | "account_not_ready" | "operation_in_progress" | "active_account_changed" | "quota_read_failed" | "quota_incomplete" | "quota_group_unknown" | "five_hour_state_unknown" | "quota_not_fresh" | "clock_invalid" | "weekly_exhausted" | "applicable_limit_reached" | "five_hour_not_expired" | "process_start_failed" | "native_send_failed" | "native_result_unknown" | "output_limit_exceeded" | "operation_timeout" | "operation_cancelled";
         };
         CompactConversationResponse: {
             /** Format: int64 */
@@ -11966,6 +12001,66 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    sendCodexWindowHello: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodexWindowHelloRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodexWindowHelloResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
