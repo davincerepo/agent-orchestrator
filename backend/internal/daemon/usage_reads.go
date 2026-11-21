@@ -19,6 +19,11 @@ func (u freshUsageSummary) ListCompact(ctx context.Context, projectID domain.Pro
 	return u.SummaryReader.ListCompact(ctx, projectID)
 }
 
+func (u freshUsageSummary) ListProjectSessionHourly(ctx context.Context, projectID domain.ProjectID) ([]domain.SessionHourlyUsage, error) {
+	u.pipeline.Flush(ctx)
+	return u.SummaryReader.ListProjectSessionHourly(ctx, projectID)
+}
+
 type freshUsageReport struct {
 	*usagesvc.ReportReader
 	pipeline *usagepipeline.Pipeline

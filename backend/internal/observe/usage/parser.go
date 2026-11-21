@@ -696,6 +696,11 @@ func parseCodexEvent(source domain.UsageSourceContext, envelope codexEnvelope, s
 		recordMalformed(result)
 		return
 	}
+	// A repeated cumulative reading carries no new usage, even if last is
+	// nonzero. An empty cumulative vector still permits the last-usage fallback.
+	if total != (codexTokenVector{}) && total == state.Baseline {
+		return
+	}
 	if total.InputTokens < state.Baseline.InputTokens ||
 		total.CachedInputTokens < state.Baseline.CachedInputTokens ||
 		total.CacheWriteInputTokens < state.Baseline.CacheWriteInputTokens ||

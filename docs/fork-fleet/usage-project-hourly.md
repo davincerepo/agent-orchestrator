@@ -16,6 +16,8 @@ input=完整输入含缓存读，uncached 含缓存写；null=未知）。
 ## 边界
 
 - 只读聚合，复用 `model_usage_events` 既有数据，不新增写入路径。
+- 查询前调用既有采集 pipeline 的有界 Flush，再读取聚合，与 compact 查询一致；
+  采集未运行或等待结束后继续读取，存储读取错误原样返回。
 - 小时桶直接取 `created_at` 文本前缀（时间戳为 UTC 的 Go time 字符串，前 13 字符即
   `YYYY-MM-DD HH`），映射层归一为 `YYYY-MM-DDTHH`。`created_at` 为 NULL 的事件不参与分桶。
 - 没有事件的小时不产生行，响应体积随实际活跃度自适应。
