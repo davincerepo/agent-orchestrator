@@ -1842,6 +1842,50 @@ paths:
       summary: Open an inline native login terminal for a new AO Codex account
       tags:
       - agents
+  /api/v1/agents/codex/window-hello:
+    post:
+      operationId: sendCodexWindowHello
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodexWindowHelloRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodexWindowHelloResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Send a guarded fixed hello for the expected active Codex account (native
+        local control only; no automatic retries)
+      tags:
+      - agents
   /api/v1/agents/install-jobs:
     get:
       operationId: listAgentInstallJobs
@@ -18207,6 +18251,80 @@ components:
           - string
       required:
       - availableCount
+      type: object
+    CodexWindowHelloRequest:
+      additionalProperties: false
+      properties:
+        expectedActiveAccountId:
+          minLength: 1
+          type: string
+      required:
+      - expectedActiveAccountId
+      type: object
+    CodexWindowHelloResponse:
+      properties:
+        accountId:
+          type: string
+        dispatchState:
+          enum:
+          - not_dispatched
+          - may_have_dispatched
+          - completed
+          type: string
+        finishedAt:
+          format: date-time
+          type: string
+        outcome:
+          enum:
+          - sent
+          - unsupported
+          - not_ready
+          - account_changed
+          - unknown
+          - exhausted
+          - not_due
+          - send_failed
+          - timed_out
+          - cancelled
+          type: string
+        processStartedAt:
+          format: date-time
+          type: string
+        quotaCheckedAt:
+          format: date-time
+          type: string
+        reasonCode:
+          enum:
+          - hello_completed
+          - native_surface_unsupported
+          - auth_method_unsupported
+          - managed_binary_unavailable
+          - native_surface_unknown
+          - account_not_ready
+          - operation_in_progress
+          - active_account_changed
+          - quota_read_failed
+          - quota_incomplete
+          - quota_group_unknown
+          - five_hour_state_unknown
+          - quota_not_fresh
+          - clock_invalid
+          - weekly_exhausted
+          - applicable_limit_reached
+          - five_hour_not_expired
+          - process_start_failed
+          - native_send_failed
+          - native_result_unknown
+          - output_limit_exceeded
+          - operation_timeout
+          - operation_cancelled
+          type: string
+      required:
+      - accountId
+      - outcome
+      - reasonCode
+      - dispatchState
+      - finishedAt
       type: object
     CompactConversationResponse:
       properties:

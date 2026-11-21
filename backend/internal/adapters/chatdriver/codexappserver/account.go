@@ -41,6 +41,9 @@ type AccountFactory struct {
 	capability      map[string]domain.CodexAccountCapabilities
 	capabilityCalls map[string]*capabilityCall
 	probeSchema     func(context.Context, string) domain.CodexAccountCapabilities
+	windowResolve   func(context.Context) (string, error)
+	windowCommand   windowCommandFunc
+	windowSpawn     accountSpawnFunc
 }
 
 type capabilityCall struct {

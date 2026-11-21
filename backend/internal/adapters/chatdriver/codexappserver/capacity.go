@@ -75,7 +75,26 @@ func capacityObservationFromEnvelope(envelope capacityReadEnvelope, observedAt t
 		Plan: plan, Overall: overall, AdditionalBuckets: additional,
 		ResetCredits: normalizeResetCredits(envelope.RateLimitResetCredits),
 		ObservedAt:   observedAt.UTC(), Partial: partial,
-		AutoResumeResetsAt: capacityAutoResumeReset(envelope, observedAt, partial),
+		WindowHelloEvidence: windowHelloEvidence(envelope, partial),
+		AutoResumeResetsAt:  capacityAutoResumeReset(envelope, observedAt, partial),
+	}
+}
+
+func windowHelloEvidence(envelope capacityReadEnvelope, partial bool) *ports.CodexWindowHelloEvidence {
+	wire := envelope.RateLimits
+	// rateLimits is the native default Codex group; an explicit different id
+	// cannot establish applicability to the binary's built-in default model.
+	canonical := wire.LimitID == nil || *wire.LimitID == "codex"
+	for id, other := range envelope.RateLimitsByLimitID {
+		// Even an identical duplicate is ambiguous for this send admission.
+		if id == "codex" || (other.LimitID != nil && *other.LimitID == "codex") {
+			canonical = false
+		}
+	}
+	return &ports.CodexWindowHelloEvidence{
+		CanonicalGroup: canonical,
+		Complete: !partial && wire.primaryReported && wire.secondaryReported &&
+			normalizeCapacityWindow(wire.Primary) != nil && normalizeCapacityWindow(wire.Secondary) != nil,
 	}
 }
 

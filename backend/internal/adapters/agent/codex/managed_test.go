@@ -1,12 +1,57 @@
 package codex
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 )
+
+func TestWindowHelloManagedResolverRejectsFallbackAndPinsRelease(t *testing.T) {
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	binaryutil.SetManagedBinDir(binDir)
+	t.Cleanup(func() { binaryutil.SetManagedBinDir("") })
+	if _, err := ResolveManagedCodexBinary(context.Background()); err == nil {
+		t.Fatal("accepted absent managed binary")
+	}
+	var native string
+	if runtime.GOOS == "windows" {
+		writeFile(t, filepath.Join(binDir, "codex.cmd"), "@managed\r\n")
+		if _, err := ResolveManagedCodexBinary(context.Background()); err == nil {
+			t.Fatal("accepted a launcher without a native binary")
+		}
+		native = filepath.Join(root, "codex", "current", "node_modules", "@openai", "codex", "node_modules", "@openai", "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe")
+	} else {
+		native = filepath.Join(root, "codex", "current", "bin", "codex")
+		if err := os.MkdirAll(binDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(native, filepath.Join(binDir, "codex")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, native, "fixture only")
+	if err := os.Chmod(native, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ResolveManagedCodexBinary(context.Background())
+	if err != nil || got != want {
+		t.Fatalf("resolved %q, want %q: %v", got, want, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ResolveManagedCodexBinary(ctx); err == nil {
+		t.Fatal("ignored cancellation")
+	}
+}
 
 // The Chat driver starts Codex directly, so AO's managed .cmd launcher must
 // resolve to the native executable in the current managed release.

@@ -26,6 +26,15 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
+// CodexWindowHelloRequest admits only an exact expected active account ID.
+type CodexWindowHelloRequest struct {
+	ExpectedActiveAccountID string   `json:"expectedActiveAccountId" minLength:"1"`
+	_                       struct{} `additionalProperties:"false"`
+}
+
+// CodexWindowHelloResponse is the synchronous, output-free operation result.
+type CodexWindowHelloResponse agentsvc.CodexWindowHelloResult
+
 // ConversationFindParam identifies the chat whose retained text is searched.
 type ConversationFindParam struct {
 	ConversationID string `path:"conversationId" required:"true"`

@@ -463,6 +463,35 @@ func codexAuthStatusFromOutput(out []byte) (ports.AgentAuthStatus, bool) {
 	return ports.AgentAuthStatusUnknown, false
 }
 
+// ResolveManagedCodexBinary never falls back to an unrelated PATH installation.
+func ResolveManagedCodexBinary(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	managed, ok := binaryutil.ManagedBinary("codex")
+	if !ok {
+		return "", fmt.Errorf("managed Codex binary unavailable")
+	}
+	bin := resolveNativeWindowsCodex(managed, runtime.GOOS)
+	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(bin), ".exe") {
+		return "", fmt.Errorf("managed native Codex binary unavailable")
+	}
+	current, ok := binaryutil.ManagedCurrentDir(managed, "codex")
+	if !ok {
+		return "", fmt.Errorf("managed Codex release unavailable")
+	}
+	release, releaseErr := filepath.EvalSymlinks(current)
+	pinned, pinErr := filepath.EvalSymlinks(bin)
+	if releaseErr != nil || pinErr != nil {
+		return "", fmt.Errorf("managed Codex release unavailable")
+	}
+	rel, relErr := filepath.Rel(release, pinned)
+	if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("Codex binary is outside the managed release")
+	}
+	return pinned, nil
+}
+
 // ResolveCodexBinary returns the path to the codex binary on this machine,
 // searching platform-specific well-known install locations and PATH.
 func ResolveCodexBinary(ctx context.Context) (string, error) {

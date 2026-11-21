@@ -148,6 +148,9 @@ type codexAccountManager struct {
 	reconciliation          domain.CodexDeviceReconciliation
 	reconcileFailures       int
 	reconcileScheduled      bool
+	windowHelloInFlight     bool
+	windowHelloIdentity     func(codexAccountRecord) bool
+	windowHelloScratch      func() (string, func(), error)
 	accountStoreReady       bool
 	capacity                *codexCapacityCoordinator
 	onAuthenticationChanged func()
