@@ -115,6 +115,18 @@ export const TRIGGER_CLASS = cn(
 );
 export const CHAT_MENU_CLASS = "chat-settings-menu text-xs!";
 
+function nativeFastOn(harness: string | undefined, settings: TurnSettings): boolean {
+	return harness === "codex" && settings.serviceTier
+		? settings.serviceTier === "priority"
+		: Boolean(settings.fastMode);
+}
+
+function withNativeFast(harness: string | undefined, settings: TurnSettings, on: boolean): TurnSettings {
+	return harness === "codex"
+		? { ...settings, serviceTier: on ? "priority" : "default", fastMode: undefined }
+		: { ...settings, fastMode: on || undefined };
+}
+
 export function TurnSettingsBar({
 	models,
 	settings,
@@ -359,7 +371,7 @@ export function TurnSettingsBar({
 		? { fast: optionIsEnabled(fastOption), onToggleFast: (on: boolean) => setConfigToggle(fastOption, on, applyOption) }
 		: {};
 	const nativeFastControls = (selected ?? fallback)?.supportsFast && onChange
-		? { fast: Boolean(settings.fastMode), onToggleFast: (on: boolean) => onChange({ ...settings, fastMode: on || undefined }) }
+		? { fast: nativeFastOn(harness, settings), onToggleFast: (on: boolean) => onChange(withNativeFast(harness, settings, on)) }
 		: fastControls;
 	const { ultracode, autoCompact } = agentSwitch ?? {};
 	// Ultracode runs at Extra High, so it is only for models that have that level.
@@ -381,10 +393,9 @@ export function TurnSettingsBar({
 			onPickModel: (id) => {
 				if (nativeUnavailable(id)) return;
 				onChange({
-					...settings,
+					...withNativeFast(harness, settings, Boolean(displayModels.find((model) => model.id === id)?.supportsFast && nativeFastOn(harness, settings))),
 					model: id,
 					reasoningEffort: undefined,
-					fastMode: displayModels.find((model) => model.id === id)?.supportsFast ? settings.fastMode : undefined,
 				});
 			},
 			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value, t) })),
@@ -393,10 +404,9 @@ export function TurnSettingsBar({
 			onPickSetup: (setup) => {
 				if (nativeUnavailable(setup.model)) return;
 				onChange({
-					...settings,
+					...withNativeFast(harness, settings, Boolean(setup.fast && displayModels.find((model) => model.id === setup.model)?.supportsFast)),
 					model: setup.model,
 					reasoningEffort: setup.effort,
-					fastMode: (setup.fast && displayModels.find((model) => model.id === setup.model)?.supportsFast) || undefined,
 				});
 			},
 			...nativeFastControls,
@@ -808,7 +818,7 @@ function ModelEffortPicker({
 
 	const parameterModel = settings.model ? models.find((m) => m.id === settings.model) : models.find((m) => m.default);
 	const fast = serviceTierSupported && supportsFast(parameterModel);
-	const tier = resolveServiceTier(parameterModel, settings.serviceTier);
+	const tier = resolveServiceTier(parameterModel, nativeFastOn("codex", settings) ? "priority" : "default");
 	return (
 		<OptionMenu>
 				<OptionMenuTrigger variant="ghost"
@@ -842,7 +852,7 @@ function ModelEffortPicker({
 									searchActive={model.id === searchActiveID}
 									radio
 									disabled={Boolean(model.unavailableReason)}
-									onSelect={() => onChange({ ...settings, model: model.id, reasoningEffort: undefined, ...(serviceTierSupported ? { serviceTier: resolveServiceTier(model, settings.serviceTier) } : {}) })}
+									onSelect={() => onChange({ ...(serviceTierSupported ? withNativeFast("codex", settings, supportsFast(model) && tier === "priority") : settings), model: model.id, reasoningEffort: undefined })}
 									className={cn("text-xs", model.id === settings.model ? "text-foreground" : "text-muted-foreground")}
 								>
 									<UnavailableLabel label={model.displayName} reason={model.unavailableReason} />
@@ -874,7 +884,7 @@ function ModelEffortPicker({
                     <OptionMenuSub>
                         <OptionMenuSubTrigger label="Fast" value={tier === "priority" ? "On" : "Off"} />
                         <OptionMenuSubContent className={CHAT_MENU_CLASS}>
-                            {(["default", "priority"] as const).map((value) => <OptionMenuItem key={value} radio active={tier === value} onSelect={() => onChange({ ...settings, serviceTier: value })}>{value === "priority" ? "On" : "Off"}</OptionMenuItem>)}
+                            {(["default", "priority"] as const).map((value) => <OptionMenuItem key={value} radio active={tier === value} onSelect={() => onChange(withNativeFast("codex", settings, value === "priority"))}>{value === "priority" ? "On" : "Off"}</OptionMenuItem>)}
                         </OptionMenuSubContent>
                     </OptionMenuSub>
                 ) : null}
@@ -1529,6 +1539,7 @@ export function ComposerModeItems({
 	configOptions,
 	settings,
 	models,
+	harness,
 	nativePlan = false,
 	onChange,
 	onChangeConfigOption,
@@ -1538,6 +1549,7 @@ export function ComposerModeItems({
 	settings: TurnSettings;
 	/** The provider's own model list, for settings AO sends per turn. */
 	models?: ChatModel[];
+	harness?: string;
 	/** The provider takes plan mode as a per-turn setting from AO. */
 	nativePlan?: boolean;
 	onChange?: (next: TurnSettings) => void;
@@ -1560,14 +1572,15 @@ export function ComposerModeItems({
 	const togglePlan = executionMode
 		? planTarget ? () => apply(executionMode.id, { value: planTarget }) : undefined
 		: nativePlan && onChange ? () => onChange({ ...settings, planMode: settings.planMode ? undefined : true }) : undefined;
-	const model = models?.find((entry) => entry.id === settings.model) ?? models?.find((entry) => entry.default);
+	const model = settings.model ? models?.find((entry) => entry.id === settings.model) : models?.find((entry) => entry.default);
+	const fastOn = nativeFastOn(harness, settings);
 	const rows = [
 		...(togglePlan ? [{ icon: ListTodo, title: "Plan mode", on: planOn, toggle: togglePlan }] : []),
 		...(model?.supportsFast && onChange ? [{
 			icon: Zap,
 			title: "Fast mode",
-			on: Boolean(settings.fastMode),
-			toggle: () => onChange({ ...settings, fastMode: settings.fastMode ? undefined : true }),
+			on: fastOn,
+			toggle: () => onChange(withNativeFast(harness, settings, !fastOn)),
 		}] : []),
 		...(onChangeConfigOption ? grouped.toggles : []).map((option) => ({
 			icon: isFastOption(option) ? Zap : SlidersHorizontal,

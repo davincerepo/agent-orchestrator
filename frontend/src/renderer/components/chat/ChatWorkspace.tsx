@@ -2430,6 +2430,7 @@ function ChatWorkspaceContent({
 										addMenuItems={agentSwitch ? (
 											<ComposerModeItems
 												configOptions={configOptions ?? []}
+												harness={snapshot.harness}
 												settings={stableSettings}
 												models={models}
 												nativePlan={can(snapshot, "plan_mode")}

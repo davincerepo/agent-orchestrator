@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { ChatConfigOption } from "../../types/conversation";
+import type { ChatConfigOption, TurnSettings } from "../../types/conversation";
 import type { PickerSource } from "./AgentSwitchPicker";
-import { hasProviderPermissionMode, TurnSettingsBar } from "./TurnSettingsBar";
+import { ComposerModeItems, hasProviderPermissionMode, TurnSettingsBar } from "./TurnSettingsBar";
+import { OptionMenu, OptionMenuContent, OptionMenuTrigger } from "../ui/option-menu";
 
 // The agent picker is tested on its own; here only what it is given matters.
 const agentPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined }));
@@ -1172,6 +1173,51 @@ describe("remember project permissions", () => {
 });
 
 describe("native model selection", () => {
+	const fastModels = [
+		{ id: "sol", displayName: "Sol", default: true, supportsFast: true },
+		{ id: "other", displayName: "Other", default: false, supportsFast: true },
+		{ id: "plain", displayName: "Plain", default: false },
+	];
+
+	it.each([
+		{ serviceTier: "priority", fastMode: undefined, on: true },
+		{ serviceTier: "default", fastMode: true, on: false },
+		{ serviceTier: undefined, fastMode: true, on: true },
+	] as const)("reflects Codex Fast from the service tier: %j", ({ on, ...speed }) => {
+		const onChange = vi.fn();
+		const settings: TurnSettings = { model: "sol", ...speed };
+		render(<TurnSettingsBar harness="codex" models={fastModels} settings={settings}
+			onChange={onChange} agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }} />);
+		expect(agentPicker.current?.fast).toBe(on);
+		act(() => agentPicker.current?.onToggleFast?.(!on));
+		expect(onChange).toHaveBeenCalledWith({ ...settings, serviceTier: on ? "default" : "priority", fastMode: undefined });
+	});
+
+	it("carries Codex Fast only to supported models and applies a favorite's speed", () => {
+		const onChange = vi.fn();
+		render(<TurnSettingsBar harness="codex" models={fastModels}
+			settings={{ model: "sol", serviceTier: "priority" }} onChange={onChange}
+			agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }} />);
+		act(() => agentPicker.current?.onPickModel?.("other"));
+		expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ model: "other", serviceTier: "priority" }));
+		act(() => agentPicker.current?.onPickModel?.("plain"));
+		expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ model: "plain", serviceTier: "default", fastMode: undefined }));
+		for (const fast of [false, true]) {
+			act(() => agentPicker.current?.onPickSetup?.({ harness: "codex", row: "sol", model: "sol", label: "Sol", fast }));
+			expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ model: "sol", serviceTier: fast ? "priority" : "default", fastMode: undefined }));
+		}
+	});
+
+	it("shows and disables configured Codex Fast in the composer add menu", async () => {
+		const onChange = vi.fn();
+		render(<OptionMenu defaultOpen><OptionMenuTrigger>Options</OptionMenuTrigger><OptionMenuContent>
+			<ComposerModeItems harness="codex" configOptions={[]} models={fastModels}
+				settings={{ model: "sol", serviceTier: "priority" }} onChange={onChange} />
+		</OptionMenuContent></OptionMenu>);
+		await userEvent.click(screen.getByRole("menuitem", { name: /Fast mode\s*Turn fast mode off/ }));
+		expect(onChange).toHaveBeenCalledWith({ model: "sol", serviceTier: "default", fastMode: undefined });
+	});
+
 	it("keeps Claude model choices while allowing effort reset", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();
