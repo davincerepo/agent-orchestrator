@@ -64,7 +64,7 @@ func (s *Service) SendCodexWindowHello(ctx context.Context, expectedActiveAccoun
 		return contextResult(workCtx.Err())
 	}
 	m.mu.Lock()
-	if m.windowHelloInFlight || m.login != nil {
+	if m.windowHelloInFlight || (m.login != nil && !terminalLoginStatus(m.login.snapshot.Status)) {
 		m.mu.Unlock()
 		return finish("not_ready", "operation_in_progress")
 	}
@@ -254,7 +254,7 @@ func (m *codexAccountManager) windowHelloRecord(expected string) (codexAccountRe
 	m.mu.Lock()
 	ready := m.accountStoreReady && m.reconciliation.Status == domain.CodexDeviceReconciliationVerified && m.reconciliation.ActiveAccountVerified && m.deviceCredentialPresent
 	active := m.deviceAccountID
-	login := m.login != nil
+	login := m.login != nil && !terminalLoginStatus(m.login.snapshot.Status)
 	m.mu.Unlock()
 	if login {
 		return codexAccountRecord{}, "operation_in_progress"
