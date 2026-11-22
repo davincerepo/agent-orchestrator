@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
@@ -40,6 +41,31 @@ func TestHealthProbes(t *testing.T) {
 		if ct := resp.Header.Get("Content-Type"); ct != "application/json; charset=utf-8" {
 			t.Errorf("GET %s Content-Type = %q, want JSON", path, ct)
 		}
+	}
+}
+
+func TestHealthProbesIncludeCompiledBuildMetadata(t *testing.T) {
+	previous := daemonmeta.BuildNumber
+	daemonmeta.BuildNumber = "abc123def-261122190000"
+	t.Cleanup(func() { daemonmeta.BuildNumber = previous })
+	t.Setenv("AO_FLEET_BUILD_NUMBER", "runtime-must-not-override-the-build")
+	t.Setenv("AO_APP_VERSION", "desktop-version-must-not-mask-the-daemon-binary")
+	router := newTestRouter(config.Config{BuildVersion: "0.15.3"}, discardLogger(), nil)
+	for _, path := range []string{"/healthz", "/readyz"} {
+		t.Run(path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			var body struct {
+				Version     string `json:"version"`
+				BuildNumber string `json:"buildNumber"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusOK || body.Version != "0.15.3" || body.BuildNumber != daemonmeta.BuildNumber {
+				t.Fatalf("GET %s status=%d metadata=%+v", path, rec.Code, body)
+			}
+		})
 	}
 }
 

@@ -164,6 +164,7 @@ func Run(buildVersion string) (retErr error) {
 	if err != nil {
 		return err
 	}
+	cfg.BuildVersion = buildVersion
 	cfg.Telemetry.AppVersion = telemetryAppVersion(cfg.Telemetry.AppVersion, buildVersion)
 	// Children inherit os.Environ(); the export settings stay in cfg only.
 	config.ScrubTelemetryEnv()

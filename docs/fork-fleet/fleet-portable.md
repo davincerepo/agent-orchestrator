@@ -26,6 +26,8 @@ Desktop 和随包 CLI 固定使用 Fleet 配置，不接受普通 `AO_DATA_DIR`�
 
 版本号在 `frontend/package.json` 和 lockfile 中跟随官方基线。每次 `package:fleet` 在构建开始时读取 Git HEAD 短提交号，按构建机器本地时间生成 `<short-head>-yyMMddHHmmss` 构建号（24 小时制），固定写入程序；Help → About 分别显示 Version 和 Build。包内 `README-Fleet.txt` 和 ZIP 文件名使用同一构建号，运行时不依赖 Git 或重新生成时间戳。
 
+Agent 可用 `ao version --json` 读取当前 CLI 的 `version`、`buildNumber`（以及原有 commit/date），用 `ao status --json` 读取正在运行的 daemon 的版本与构建号，区分 PATH 中的 CLI 和桌面实际启动的二进制。`ao version`、`ao -v`、`ao --version` 的文本输出也包含构建号；loopback 的 `GET /healthz` 和 `GET /readyz` 返回同名 JSON 字段。Fleet 默认 API 地址为 `http://127.0.0.1:13001`，实际端口以 status/run-file 为准。构建号由打包脚本同时写入桌面与 Go 二进制，不接受运行时环境变量覆盖；无构建元数据的开发版不生成占位构建号，status 也不会用本地 CLI 的版本冒充旧 daemon 的版本。
+
 本地维护分支为 `main-fleet`，功能开发分支为 `fleet/feat/portable`。提交后不自动推送；本地分支更名不会修改远端分支或历史提交。
 
 ## 本地构建

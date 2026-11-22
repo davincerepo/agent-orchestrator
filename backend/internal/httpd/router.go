@@ -454,6 +454,8 @@ func daemonProbePayload(status string, cfg config.Config, ipv6Loopback bool) map
 		"service":      daemonmeta.ServiceName,
 		"pid":          os.Getpid(),
 		"ipv6Loopback": ipv6Loopback,
+		"version":      cfg.BuildVersion,
+		"buildNumber":  daemonmeta.BuildNumber,
 	}
 	if exe, err := os.Executable(); err == nil && exe != "" {
 		payload["executablePath"] = exe

@@ -133,6 +133,8 @@ var DefaultAllowedOrigins = []string{
 // Config is the fully-resolved daemon configuration. It is immutable once
 // built by Load.
 type Config struct {
+	// BuildVersion comes from the daemon binary's entrypoint, never the environment.
+	BuildVersion string
 	// Host is the bind address. Always loopback — see LoopbackHost.
 	Host string
 	// Port is the TCP port to bind. The daemon fails fast if it is taken.
