@@ -69,6 +69,7 @@ func uncheckedCodexCapacity() domain.CodexCapacitySnapshot {
 
 func unavailableCodexCapacity() domain.CodexCapacitySnapshot {
 	snapshot := uncheckedCodexCapacity()
+	snapshot.CreditsReported = true
 	snapshot.ReasonCode = domain.CodexCapacityReasonAccountUnavailable
 	snapshot.Reason = "This Codex account is unavailable, so capacity cannot be checked."
 	return snapshot
@@ -201,7 +202,7 @@ func (c *codexCapacityCoordinator) authGate(record codexAccountRecord, capabilit
 }
 
 func staticCodexCapacity(state domain.CodexCapacityState, code, reason string) domain.CodexCapacitySnapshot {
-	return domain.CodexCapacitySnapshot{State: state, Freshness: domain.AgentReadinessFresh, ReasonCode: code, Reason: reason, AdditionalBuckets: []domain.CodexCapacityBucket{}}
+	return domain.CodexCapacitySnapshot{CreditsReported: true, State: state, Freshness: domain.AgentReadinessFresh, ReasonCode: code, Reason: reason, AdditionalBuckets: []domain.CodexCapacityBucket{}}
 }
 
 func (c *codexCapacityCoordinator) runRead(record codexAccountRecord, call *capacityReadCall, attemptedAt time.Time) {
@@ -370,7 +371,9 @@ func (c *codexCapacityCoordinator) finishFailure(accountID string, attemptedAt t
 	if state.snapshot.CheckedAt != nil {
 		state.snapshot.Freshness = domain.AgentReadinessStale
 	} else {
+		credits, reported := state.snapshot.Credits, state.snapshot.CreditsReported
 		state.snapshot = uncheckedCodexCapacity()
+		state.snapshot.Credits, state.snapshot.CreditsReported = credits, reported
 	}
 	state.snapshot.AttemptedAt = &attemptedAt
 	state.snapshot.ReasonCode, state.snapshot.Reason = code, reason
@@ -397,6 +400,7 @@ func capacitySnapshotFromObservation(observation ports.CodexCapacityObservation,
 		AdditionalBuckets: append([]domain.CodexCapacityBucket(nil), observation.AdditionalBuckets...),
 		ResetCredits:      observation.ResetCredits,
 		Credits:           observation.Credits.Clone(),
+		CreditsReported:   !observation.Partial || observation.CreditsReported || observation.Credits != nil,
 		ReasonCode:        domain.CodexCapacityReasonCheckInconclusive, Reason: "Codex did not report a trustworthy overall capacity window.",
 	}
 	if snapshot.AdditionalBuckets == nil {
@@ -462,10 +466,14 @@ func (c *codexCapacityCoordinator) updateFromEvent(accountID string, observation
 }
 
 func mergeCapacityObservation(current domain.CodexCapacitySnapshot, observation ports.CodexCapacityObservation, receivedAt time.Time) domain.CodexCapacitySnapshot {
+	if observation.Partial && !observation.CreditsReported {
+		observation.Credits = current.Credits
+		observation.CreditsReported = current.CreditsReported
+	}
 	if !observation.Partial || current.CheckedAt == nil {
 		return capacitySnapshotFromObservation(observation, receivedAt, receivedAt)
 	}
-	merged := ports.CodexCapacityObservation{Plan: current.Plan, Overall: current.Overall, AdditionalBuckets: current.AdditionalBuckets, ResetCredits: current.ResetCredits, Credits: current.Credits, ObservedAt: receivedAt, Partial: true}
+	merged := ports.CodexCapacityObservation{Plan: current.Plan, Overall: current.Overall, AdditionalBuckets: current.AdditionalBuckets, ResetCredits: current.ResetCredits, Credits: current.Credits, CreditsReported: current.CreditsReported, ObservedAt: receivedAt, Partial: true}
 	if observation.Plan != nil {
 		merged.Plan = observation.Plan
 	}
@@ -495,6 +503,7 @@ func mergeCapacityObservation(current domain.CodexCapacitySnapshot, observation 
 	}
 	if observation.CreditsReported {
 		merged.Credits = observation.Credits
+		merged.CreditsReported = true
 	}
 	if observation.ResetCredits != nil {
 		merged.ResetCredits = observation.ResetCredits
@@ -528,7 +537,9 @@ func (c *codexCapacityCoordinator) preserveFailure(accountID, code, reason strin
 	if state.snapshot.CheckedAt != nil {
 		state.snapshot.Freshness = domain.AgentReadinessStale
 	} else {
+		credits, reported := state.snapshot.Credits, state.snapshot.CreditsReported
 		state.snapshot = uncheckedCodexCapacity()
+		state.snapshot.Credits, state.snapshot.CreditsReported = credits, reported
 	}
 	state.snapshot.ReasonCode, state.snapshot.Reason = code, reason
 	state.invalidated = true
@@ -560,6 +571,7 @@ func (c *codexCapacityCoordinator) invalidate(accountID string, clearSnapshot bo
 	state := c.ensureStateLocked(accountID)
 	if clearSnapshot {
 		state.snapshot = uncheckedCodexCapacity()
+		state.snapshot.CreditsReported = true
 	}
 	state.snapshot.Freshness = domain.AgentReadinessStale
 	state.snapshot.ReasonCode = domain.CodexCapacityReasonInvalidated

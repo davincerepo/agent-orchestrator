@@ -2106,6 +2106,9 @@ type CodexAccountCapacityResponse struct {
 	AdditionalBuckets []CodexCapacityBucketResponse     `json:"additionalBuckets"`
 	ResetCredits      *CodexResetCreditsSummaryResponse `json:"resetCredits,omitempty"`
 	Credits           *CodexCreditsResponse             `json:"credits,omitempty"`
+	// CreditsReported indicates authoritative credits evidence, not balance availability.
+	// True with no credits object clears the previous value; false or legacy omission means no update.
+	CreditsReported bool `json:"creditsReported" description:"Authoritative credits observation or clear evidence, not balance availability. True without a credits object clears the previous value; false or legacy omission means no update."`
 }
 
 // CodexCreditsResponse is the independent default subscription balance.

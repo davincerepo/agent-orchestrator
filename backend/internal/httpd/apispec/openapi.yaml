@@ -17645,6 +17645,11 @@ components:
           - string
         credits:
           $ref: '#/components/schemas/CodexCreditsResponse'
+        creditsReported:
+          description: Authoritative credits observation or clear evidence, not balance
+            availability. True without a credits object clears the previous value;
+            false or legacy omission means no update.
+          type: boolean
         freshness:
           enum:
           - fresh
@@ -17699,6 +17704,7 @@ components:
       - reasonCode
       - reason
       - additionalBuckets
+      - creditsReported
       type: object
     CodexAccountLoginResponse:
       properties:

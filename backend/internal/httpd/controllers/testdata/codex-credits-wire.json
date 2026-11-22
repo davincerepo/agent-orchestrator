@@ -1,0 +1,157 @@
+{
+  "accountB": {
+    "state": "exhausted",
+    "freshness": "fresh",
+    "observedAt": "2026-11-21T20:59:00Z",
+    "checkedAt": "2026-11-21T20:59:00Z",
+    "attemptedAt": "2026-11-21T20:59:00Z",
+    "reasonCode": "capacity_exhausted",
+    "reason": "Limit reached.",
+    "overall": {
+      "primary": {
+        "usedPercent": 0
+      },
+      "secondary": {
+        "usedPercent": 100
+      },
+      "reached": "reached"
+    },
+    "additionalBuckets": [],
+    "credits": {
+      "balance": "-0.25",
+      "observedAt": "2026-11-21T20:58:00Z"
+    },
+    "creditsReported": true
+  },
+  "clearedAccount": {
+    "state": "unknown",
+    "freshness": "stale",
+    "reasonCode": "capacity_invalidated",
+    "reason": "Account invalidated.",
+    "additionalBuckets": [],
+    "creditsReported": true
+  },
+  "coldFailure": {
+    "state": "unknown",
+    "freshness": "stale",
+    "attemptedAt": "2026-11-21T20:59:30Z",
+    "reasonCode": "capacity_check_failed",
+    "reason": "Read failed.",
+    "additionalBuckets": [],
+    "creditsReported": false
+  },
+  "fullAbsent": {
+    "state": "unknown",
+    "freshness": "fresh",
+    "observedAt": "2026-11-21T20:59:30Z",
+    "checkedAt": "2026-11-21T20:59:30Z",
+    "attemptedAt": "2026-11-21T20:59:30Z",
+    "reasonCode": "capacity_check_inconclusive",
+    "reason": "No trustworthy windows.",
+    "additionalBuckets": [],
+    "creditsReported": true
+  },
+  "initial": {
+    "state": "exhausted",
+    "freshness": "fresh",
+    "observedAt": "2026-11-21T20:59:00Z",
+    "checkedAt": "2026-11-21T20:59:00Z",
+    "attemptedAt": "2026-11-21T20:59:00Z",
+    "reasonCode": "capacity_exhausted",
+    "reason": "Limit reached.",
+    "overall": {
+      "primary": {
+        "usedPercent": 0
+      },
+      "secondary": {
+        "usedPercent": 100
+      },
+      "reached": "reached"
+    },
+    "additionalBuckets": [],
+    "credits": {
+      "balance": "12.3400",
+      "observedAt": "2026-11-21T20:58:00Z"
+    },
+    "creditsReported": true
+  },
+  "malformedObject": {
+    "state": "unknown",
+    "freshness": "fresh",
+    "observedAt": "2026-11-21T20:59:30Z",
+    "checkedAt": "2026-11-21T20:59:30Z",
+    "attemptedAt": "2026-11-21T20:59:30Z",
+    "reasonCode": "capacity_check_inconclusive",
+    "reason": "No trustworthy windows.",
+    "additionalBuckets": [],
+    "creditsReported": true
+  },
+  "nativeNull": {
+    "state": "unknown",
+    "freshness": "fresh",
+    "observedAt": "2026-11-21T20:59:30Z",
+    "checkedAt": "2026-11-21T20:59:30Z",
+    "attemptedAt": "2026-11-21T20:59:30Z",
+    "reasonCode": "capacity_check_inconclusive",
+    "reason": "No trustworthy windows.",
+    "additionalBuckets": [],
+    "creditsReported": true
+  },
+  "readFailure": {
+    "state": "exhausted",
+    "freshness": "stale",
+    "observedAt": "2026-11-21T20:59:00Z",
+    "checkedAt": "2026-11-21T20:59:00Z",
+    "attemptedAt": "2026-11-21T20:59:30Z",
+    "reasonCode": "capacity_check_failed",
+    "reason": "Read failed.",
+    "overall": {
+      "primary": {
+        "usedPercent": 0
+      },
+      "secondary": {
+        "usedPercent": 100
+      },
+      "reached": "reached"
+    },
+    "additionalBuckets": [],
+    "credits": {
+      "balance": "12.3400",
+      "observedAt": "2026-11-21T20:58:00Z"
+    },
+    "creditsReported": true
+  },
+  "sparseOmitted": {
+    "state": "unknown",
+    "freshness": "fresh",
+    "observedAt": "2026-11-21T20:59:30Z",
+    "checkedAt": "2026-11-21T20:59:30Z",
+    "attemptedAt": "2026-11-21T20:59:30Z",
+    "reasonCode": "capacity_check_inconclusive",
+    "reason": "No trustworthy windows.",
+    "additionalBuckets": [],
+    "creditsReported": false
+  },
+  "unknownBalance": {
+    "state": "unknown",
+    "freshness": "fresh",
+    "observedAt": "2026-11-21T20:59:30Z",
+    "checkedAt": "2026-11-21T20:59:30Z",
+    "attemptedAt": "2026-11-21T20:59:30Z",
+    "reasonCode": "capacity_check_inconclusive",
+    "reason": "No trustworthy windows.",
+    "additionalBuckets": [],
+    "credits": {
+      "observedAt": "2026-11-21T20:59:30Z"
+    },
+    "creditsReported": true
+  },
+  "unobserved": {
+    "state": "unknown",
+    "freshness": "stale",
+    "reasonCode": "capacity_not_checked",
+    "reason": "Read failed.",
+    "additionalBuckets": [],
+    "creditsReported": false
+  }
+}

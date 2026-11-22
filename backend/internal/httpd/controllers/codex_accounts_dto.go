@@ -71,6 +71,7 @@ func newCodexCapacityResponse(input domain.CodexCapacitySnapshot) CodexAccountCa
 		UsedPercent: input.UsedPercent, RemainingPercent: input.RemainingPercent,
 		ResetsAt: input.ResetsAt, ObservedAt: input.ObservedAt, CheckedAt: input.CheckedAt, AttemptedAt: input.AttemptedAt,
 		ReasonCode: input.ReasonCode, Reason: input.Reason, AdditionalBuckets: additional,
+		CreditsReported: input.CreditsReported || input.Credits != nil,
 	}
 	if input.Overall != nil {
 		overall := newCodexCapacityBucketResponse(*input.Overall)

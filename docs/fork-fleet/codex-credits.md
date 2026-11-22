@@ -11,3 +11,12 @@ clears the snapshot. Credits do not affect admission, recovery, or window policy
 
 When upgrading the native protocol, preserve field presence and snapshot ownership.
 Regenerate the OpenAPI and frontend schema together after contract changes.
+
+The account capacity response includes `creditsReported` as an evidence marker,
+not a claim that a numeric balance is available. `true` with no `credits` object
+clears a previous value. `false`, or omission from older servers, supplies no new
+credits evidence. A present object carries its own unchanged receive time.
+Completed full reads establish evidence even when credits are absent; sparse
+omission retains existing evidence. A cold failed read does not establish it.
+Explicit account invalidation clears the value and establishes clear evidence,
+which survives later failures and unrelated window updates.

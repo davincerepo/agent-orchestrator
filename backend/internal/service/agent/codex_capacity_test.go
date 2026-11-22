@@ -495,3 +495,73 @@ func TestCodexCreditsConcurrentSnapshots(t *testing.T) {
 	}
 	workers.Wait()
 }
+
+func TestCodexCreditsEvidenceFromReadsEventsFailureAndInvalidation(t *testing.T) {
+	at := time.Date(2026, 11, 21, 20, 59, 0, 0, time.UTC)
+	supported := domain.CodexCapabilityObservation{State: domain.CodexCapabilitySupported}
+	client := &fakeCodexAccountClient{capacityErr: errors.New("mock read failure")}
+	factory := &fakeCodexAccountFactory{capabilities: domain.CodexAccountCapabilities{CapacityRead: supported}, open: func(ports.CodexAccountContext) (ports.CodexAccountClient, error) { return client, nil }}
+	manager := newTestCodexAccountManager(t, factory, nil)
+	manager.now = func() time.Time { return at }
+	manager.capacity.now = manager.now
+	record := codexCapacityTestRecord(t.TempDir(), "existing", domain.CodexAccountSourceManaged, at)
+	cold, err := manager.capacity.ensureOne(context.Background(), record, factory.capabilities, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cold.Credits != nil || cold.CreditsReported {
+		t.Fatal("cold failed read invented credits evidence")
+	}
+	sparse := mergeCapacityObservation(cold, ports.CodexCapacityObservation{Partial: true, ObservedAt: at}, at)
+	if sparse.CreditsReported {
+		t.Fatal("sparse omission invented clear evidence")
+	}
+	known := ports.CodexCapacityObservation{Partial: true, CreditsReported: true, Credits: &domain.CodexCredits{Balance: creditsTestBalance("12.3400"), ObservedAt: at}, ObservedAt: at}
+	manager.capacity.updateFromEvent(record.Snapshot.ID, known)
+	manager.capacity.updateFromEvent("B", known)
+	manager.capacity.invalidate(record.Snapshot.ID, false)
+	failed, err := manager.capacity.ensureOne(context.Background(), record, factory.capabilities, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !failed.CreditsReported || failed.Credits == nil || *failed.Credits.Balance != "12.3400" || !failed.Credits.ObservedAt.Equal(at) {
+		t.Fatal("warm failure lost evidence/value/time")
+	}
+	for _, observation := range []ports.CodexCapacityObservation{
+		{ObservedAt: at},
+		{Partial: true, CreditsReported: true, ObservedAt: at},
+	} {
+		snapshot := mergeCapacityObservation(failed, observation, at)
+		if !snapshot.CreditsReported || snapshot.Credits != nil {
+			t.Fatal("completed absent or explicit null did not clear")
+		}
+		next := mergeCapacityObservation(snapshot, ports.CodexCapacityObservation{Partial: true, ObservedAt: at}, at)
+		if !next.CreditsReported || next.Credits != nil {
+			t.Fatal("sparse omission erased clear evidence")
+		}
+	}
+	manager.capacity.invalidate(record.Snapshot.ID, true)
+	cleared := manager.capacity.snapshot(record.Snapshot.ID)
+	if !cleared.CreditsReported || cleared.Credits != nil {
+		t.Fatal("account invalidation did not establish clear")
+	}
+	afterFailure, err := manager.capacity.ensureOne(context.Background(), record, factory.capabilities, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !afterFailure.CreditsReported || afterFailure.Credits != nil {
+		t.Fatal("failed read erased explicit invalidation")
+	}
+	afterFailure = manager.capacity.preserveFailure(record.Snapshot.ID, domain.CodexCapacityReasonCheckFailed, "mock failure")
+	if !afterFailure.CreditsReported || afterFailure.Credits != nil {
+		t.Fatal("failed gate erased explicit invalidation")
+	}
+	manager.capacity.updateFromEvent(record.Snapshot.ID, ports.CodexCapacityObservation{Partial: true, ObservedAt: at})
+	if got := manager.capacity.snapshot(record.Snapshot.ID); !got.CreditsReported || got.Credits != nil {
+		t.Fatal("cold sparse omission erased explicit clear")
+	}
+	other := manager.capacity.snapshot("B")
+	if other.Credits == nil || *other.Credits.Balance != "12.3400" || !other.Credits.ObservedAt.Equal(at) {
+		t.Fatal("account clear crossed B")
+	}
+}

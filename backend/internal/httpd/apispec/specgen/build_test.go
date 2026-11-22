@@ -419,6 +419,10 @@ func TestBuild_CodexCreditsContract(t *testing.T) {
 	if schemas["CodexAccountCapacityResponse"].Properties["credits"].Ref != "#/components/schemas/CodexCreditsResponse" {
 		t.Fatal("credits missing from capacity contract")
 	}
+	capacity := schemas["CodexAccountCapacityResponse"]
+	if !slices.Contains(capacity.Required, "creditsReported") || capacity.Properties["creditsReported"].Type != "boolean" {
+		t.Fatal("credits evidence marker missing from capacity contract")
+	}
 	credits := schemas["CodexCreditsResponse"]
 	if !slices.Equal(credits.Required, []string{"observedAt"}) {
 		t.Fatalf("required = %v", credits.Required)

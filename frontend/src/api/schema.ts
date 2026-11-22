@@ -5963,6 +5963,8 @@ export interface components {
             /** Format: date-time */
             checkedAt?: null | string;
             credits?: components["schemas"]["CodexCreditsResponse"];
+            /** @description Authoritative credits observation or clear evidence, not balance availability. True without a credits object clears the previous value; false or legacy omission means no update. */
+            creditsReported: boolean;
             /** @enum {string} */
             freshness: "fresh" | "stale" | "checking";
             /** Format: date-time */

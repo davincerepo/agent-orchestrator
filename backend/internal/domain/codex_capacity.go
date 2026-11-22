@@ -100,6 +100,9 @@ type CodexCapacitySnapshot struct {
 	AdditionalBuckets []CodexCapacityBucket     `json:"additionalBuckets"`
 	ResetCredits      *CodexResetCreditsSummary `json:"resetCredits,omitempty"`
 	Credits           *CodexCredits             `json:"credits,omitempty"`
+	// CreditsReported retains authoritative credits observation or clear evidence.
+	// False with nil Credits means no evidence, including an unobserved failed read.
+	CreditsReported bool `json:"-"`
 }
 
 // CodexCapacitySummary is the compact session-list projection of the current
