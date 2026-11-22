@@ -37,9 +37,12 @@ type CodexCapacityObservation struct {
 	Plan              *string
 	Overall           *domain.CodexCapacityBucket
 	AdditionalBuckets []domain.CodexCapacityBucket
-	ResetCredits      *domain.CodexResetCreditsSummary
-	ObservedAt        time.Time
-	Partial           bool
+	Credits           *domain.CodexCredits
+	// CreditsReported distinguishes sparse omission from explicit null.
+	CreditsReported bool
+	ResetCredits    *domain.CodexResetCreditsSummary
+	ObservedAt      time.Time
+	Partial         bool
 	// AutoResumeResetsAt retains a safe rolling deadline before display
 	// normalization discards quota-kind and completeness information.
 	AutoResumeResetsAt *time.Time `json:"-"`

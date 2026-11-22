@@ -437,6 +437,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCodexDeviceReconciliationResponse":        "CodexDeviceReconciliationResponse",
 	"ControllersCodexAccountResponse":                     "CodexAccountResponse",
 	"ControllersCodexAuthenticationResponse":              "CodexAuthenticationResponse",
+	"ControllersCodexCreditsResponse":                     "CodexCreditsResponse",
 	"ControllersCodexAccountCapacityResponse":             "CodexAccountCapacityResponse",
 	"ControllersCodexCapacityBucketResponse":              "CodexCapacityBucketResponse",
 	"ControllersCodexCapacityWindowResponse":              "CodexCapacityWindowResponse",

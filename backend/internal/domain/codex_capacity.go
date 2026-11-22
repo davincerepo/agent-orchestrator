@@ -43,6 +43,36 @@ type CodexCapacityBucket struct {
 	Reached     CodexCapacityReachedState `json:"reached" enum:"not_reached,reached,unknown"`
 }
 
+// CodexCredits is the default subscription bucket's independent balance.
+// Balance retains the provider decimal string without unit conversion.
+type CodexCredits struct {
+	Balance    *string   `json:"balance,omitempty"`
+	HasCredits *bool     `json:"hasCredits,omitempty"`
+	Unlimited  *bool     `json:"unlimited,omitempty"`
+	ObservedAt time.Time `json:"observedAt"`
+}
+
+// Clone gives each snapshot ownership of its optional provider fields.
+func (c *CodexCredits) Clone() *CodexCredits {
+	if c == nil {
+		return nil
+	}
+	result := *c
+	if c.Balance != nil {
+		value := *c.Balance
+		result.Balance = &value
+	}
+	if c.HasCredits != nil {
+		value := *c.HasCredits
+		result.HasCredits = &value
+	}
+	if c.Unlimited != nil {
+		value := *c.Unlimited
+		result.Unlimited = &value
+	}
+	return &result
+}
+
 // CodexResetCreditsSummary is the safe subset of provider-reported usage-limit
 // reset credits. Opaque credit identifiers and raw provider detail rows remain
 // private to the Codex app-server process.
@@ -69,6 +99,7 @@ type CodexCapacitySnapshot struct {
 	Overall           *CodexCapacityBucket      `json:"overall,omitempty"`
 	AdditionalBuckets []CodexCapacityBucket     `json:"additionalBuckets"`
 	ResetCredits      *CodexResetCreditsSummary `json:"resetCredits,omitempty"`
+	Credits           *CodexCredits             `json:"credits,omitempty"`
 }
 
 // CodexCapacitySummary is the compact session-list projection of the current

@@ -8,6 +8,7 @@
 
 | 分支 | 范围 | 说明文件（合入后提供） |
 | --- | --- | --- |
+| `fleet/feat/codex-credits` | Default subscription credits in the existing capacity response | [codex-credits.md](codex-credits.md) |
 | `fleet/feat/agent-commands` | 项目查询与派单范围、1 MiB 消息；steer 使用官方实现 | [agent-commands.md](agent-commands.md) |
 | `fleet/feat/model-parameters` | 官方 Effort、Codex Fast、参数恢复与反显 | [model-parameters.md](model-parameters.md) |
 | `fleet/feat/portable` | 免安装、数据与进程隔离、AO Fleet 品牌 | [fleet-portable.md](fleet-portable.md) |

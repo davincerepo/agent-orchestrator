@@ -17643,6 +17643,8 @@ components:
           type:
           - "null"
           - string
+        credits:
+          $ref: '#/components/schemas/CodexCreditsResponse'
         freshness:
           enum:
           - fresh
@@ -18030,6 +18032,26 @@ components:
           - integer
       required:
       - usedPercent
+      type: object
+    CodexCreditsResponse:
+      properties:
+        balance:
+          type:
+          - "null"
+          - string
+        hasCredits:
+          type:
+          - "null"
+          - boolean
+        observedAt:
+          format: date-time
+          type: string
+        unlimited:
+          type:
+          - "null"
+          - boolean
+      required:
+      - observedAt
       type: object
     CodexDeviceReconciliationResponse:
       properties:

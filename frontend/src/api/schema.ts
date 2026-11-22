@@ -5962,6 +5962,7 @@ export interface components {
             attemptedAt?: null | string;
             /** Format: date-time */
             checkedAt?: null | string;
+            credits?: components["schemas"]["CodexCreditsResponse"];
             /** @enum {string} */
             freshness: "fresh" | "stale" | "checking";
             /** Format: date-time */
@@ -6093,6 +6094,13 @@ export interface components {
             /** Format: double */
             usedPercent: number;
             windowDurationMinutes?: null | number;
+        };
+        CodexCreditsResponse: {
+            balance?: null | string;
+            hasCredits?: null | boolean;
+            /** Format: date-time */
+            observedAt: string;
+            unlimited?: null | boolean;
         };
         CodexDeviceReconciliationResponse: {
             activeAccountVerified: boolean;

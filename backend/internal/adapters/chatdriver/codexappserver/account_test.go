@@ -131,7 +131,7 @@ func TestAccountClientReadsCapacityAndNormalizesResetCredits(t *testing.T) {
 	go serveAccountTestProtocol(serverReads, serverWrites, map[string]any{
 		"initialize": map[string]any{},
 		"account/rateLimits/read": map[string]any{
-			"rateLimits":            map[string]any{"limitId": "codex", "planType": "pro", "primary": map[string]any{"usedPercent": 81}},
+			"rateLimits":            map[string]any{"limitId": "codex", "planType": "pro", "credits": map[string]any{"balance": "0", "hasCredits": false}, "primary": map[string]any{"usedPercent": 81}},
 			"rateLimitsByLimitId":   map[string]any{"spark": map[string]any{"limitId": "spark", "primary": map[string]any{"usedPercent": 20}}},
 			"rateLimitResetCredits": map[string]any{"availableCount": 2, "credits": []map[string]any{{"id": "opaque", "grantedAt": 1, "expiresAt": 4102444800, "resetType": "codexRateLimits", "status": "available"}}},
 		},
@@ -147,6 +147,9 @@ func TestAccountClientReadsCapacityAndNormalizesResetCredits(t *testing.T) {
 	}
 	if capacity.Plan == nil || *capacity.Plan != "pro" || capacity.Overall == nil || capacity.Overall.Primary == nil || capacity.Overall.Primary.UsedPercent != 81 {
 		t.Fatalf("capacity = %#v", capacity)
+	}
+	if capacity.Credits == nil || capacity.Credits.Balance == nil || *capacity.Credits.Balance != "0" || capacity.Credits.HasCredits == nil || *capacity.Credits.HasCredits || capacity.Credits.Unlimited != nil || !capacity.Credits.ObservedAt.Equal(capacity.ObservedAt) {
+		t.Fatalf("credits = %#v", capacity.Credits)
 	}
 	if len(capacity.AdditionalBuckets) != 1 || capacity.AdditionalBuckets[0].LimitID != "spark" {
 		t.Fatalf("additional buckets = %#v", capacity.AdditionalBuckets)

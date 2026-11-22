@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ type capacityWireWindow struct {
 }
 
 type capacityWireBucket struct {
+	Credits              json.RawMessage     `json:"credits"`
 	LimitID              *string             `json:"limitId"`
 	LimitName            *string             `json:"limitName"`
 	PlanType             *string             `json:"planType"`
@@ -73,10 +75,39 @@ func capacityObservationFromEnvelope(envelope capacityReadEnvelope, observedAt t
 	sort.Slice(additional, func(i, j int) bool { return additional[i].LimitID < additional[j].LimitID })
 	return ports.CodexCapacityObservation{
 		Plan: plan, Overall: overall, AdditionalBuckets: additional,
-		ResetCredits: normalizeResetCredits(envelope.RateLimitResetCredits),
-		ObservedAt:   observedAt.UTC(), Partial: partial,
+		ResetCredits:    normalizeResetCredits(envelope.RateLimitResetCredits),
+		Credits:         normalizeCapacityCredits(envelope.RateLimits.Credits, observedAt),
+		CreditsReported: len(envelope.RateLimits.Credits) > 0,
+		ObservedAt:      observedAt.UTC(), Partial: partial,
 		AutoResumeResetsAt: capacityAutoResumeReset(envelope, observedAt, partial),
 	}
+}
+
+var creditsDecimal = regexp.MustCompile(`^[+-]?[0-9]+(\.[0-9]+)?$`)
+
+func normalizeCapacityCredits(raw json.RawMessage, observedAt time.Time) *domain.CodexCredits {
+	// Decode fields independently: malformed or absent fields remain unknown.
+	var wire *struct {
+		Balance    json.RawMessage `json:"balance"`
+		HasCredits json.RawMessage `json:"hasCredits"`
+		Unlimited  json.RawMessage `json:"unlimited"`
+	}
+	if len(raw) == 0 || string(raw) == "null" || json.Unmarshal(raw, &wire) != nil || wire == nil {
+		return nil
+	}
+	credits := &domain.CodexCredits{ObservedAt: observedAt.UTC()}
+	var balance string
+	if json.Unmarshal(wire.Balance, &balance) == nil && len(balance) <= 256 && creditsDecimal.MatchString(balance) {
+		credits.Balance = &balance
+	}
+	var has, unlimited *bool
+	if json.Unmarshal(wire.HasCredits, &has) == nil {
+		credits.HasCredits = has
+	}
+	if json.Unmarshal(wire.Unlimited, &unlimited) == nil {
+		credits.Unlimited = unlimited
+	}
+	return credits
 }
 
 func capacityAutoResumeReset(envelope capacityReadEnvelope, now time.Time, partial bool) *time.Time {

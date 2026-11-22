@@ -76,6 +76,9 @@ func newCodexCapacityResponse(input domain.CodexCapacitySnapshot) CodexAccountCa
 		overall := newCodexCapacityBucketResponse(*input.Overall)
 		response.Overall = &overall
 	}
+	if credits := input.Credits.Clone(); credits != nil {
+		response.Credits = &CodexCreditsResponse{Balance: credits.Balance, HasCredits: credits.HasCredits, Unlimited: credits.Unlimited, ObservedAt: credits.ObservedAt}
+	}
 	if input.ResetCredits != nil {
 		response.ResetCredits = &CodexResetCreditsSummaryResponse{
 			AvailableCount: input.ResetCredits.AvailableCount, NearestExpiresAt: input.ResetCredits.NearestExpiresAt,
