@@ -45,8 +45,8 @@ describe("Fleet isolation", () => {
 
 describe("Fleet build overlay", () => {
 	it("leaves the default flavor disabled", () => {
-		expect(fleetBuildDefines({})).toEqual({ __AO_FLEET_PORTABLE__: "false" });
-		expect(fleetBuildDefines({ AO_DESKTOP_FLAVOR: "fleet-portable" })).toEqual({ __AO_FLEET_PORTABLE__: "true" });
+		expect(fleetBuildDefines({})).toEqual({ __AO_FLEET_PORTABLE__: "false", __AO_FLEET_BUILD_NUMBER__: '\"\"' });
+		expect(fleetBuildDefines({ AO_DESKTOP_FLAVOR: "fleet-portable" })).toEqual({ __AO_FLEET_PORTABLE__: "true", __AO_FLEET_BUILD_NUMBER__: '\"\"' });
 	});
 	it("separates application identity without changing the upstream config", () => {
 		const hooks = { prePackage: async () => {} };

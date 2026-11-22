@@ -3,7 +3,8 @@ import { createReadStream, existsSync, readFileSync, writeFileSync } from "node:
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { fleetBuildNumber } from "./fleet-build-number.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
@@ -11,10 +12,13 @@ const profile = JSON.parse(readFileSync(join(root, "fork-fleet/profile.json"), "
 const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 if (process.platform !== "win32" || process.arch !== "x64") throw new Error("Build Fleet portable on Windows x64");
 if (Number(process.versions.node.split(".")[0]) < 24) throw new Error("Use Node.js 24+ to build Fleet portable");
+const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8", windowsHide: true }).trim();
+const buildNumber = fleetBuildNumber(commit);
 const env = {
 	...process.env,
 	AO_DESKTOP_FLAVOR: profile.flavor,
 	AO_RELEASE_REPO: profile.releaseRepo,
+	AO_FLEET_BUILD_NUMBER: buildNumber,
 };
 
 function run(command, args) {
@@ -37,6 +41,7 @@ for (const file of ["fleet.exe", "resources/app.asar", "resources/daemon/ao.exe"
 }
 writeFileSync(join(appDir, "README-Fleet.txt"), [
 	`Fleet ${version} - Windows x64 portable`,
+	`Build ${buildNumber}`,
 	"Run fleet.exe. Keep the entire folder together; no installer is needed.",
 	"Data: %USERPROFILE%\\.ao-fleet (separate from the official AO application).",
 	"Update: quit Fleet and replace this application folder. Keep your data directory.",
@@ -47,7 +52,7 @@ writeFileSync(join(appDir, "README-Fleet.txt"), [
 	"Do not point Fleet at an official AO data directory. Other AO_* isolation overrides are ignored.",
 	"",
 ].join("\r\n"));
-const archive = join(output, `Fleet-${version}-win32-x64.zip`);
+const archive = join(output, `Fleet-${version}-${buildNumber}-win32-x64.zip`);
 run("tar.exe", ["-a", "-c", "-f", archive, "-C", output, directory]);
 const hash = createHash("sha256");
 for await (const chunk of createReadStream(archive)) hash.update(chunk);

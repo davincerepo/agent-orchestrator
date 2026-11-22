@@ -105,6 +105,25 @@ try {
 		about = await application.evaluate(() => globalThis.__fleetAbout);
 		assert.equal(about.title, "About AO Fleet");
 		assert.equal(about.message, "AO Fleet");
+		const version = await application.evaluate(({ app }) => app.getVersion());
+		const readme = readFileSync(join(dirname(executablePath), "README-Fleet.txt"), "utf8");
+		const buildNumber = /^Build ([a-f0-9]{7,40}-\d{12})\r?$/mi.exec(readme)?.[1];
+		assert.ok(buildNumber, "packaged README is missing the Git HEAD and build timestamp");
+		assert.ok(readme.startsWith(`Fleet ${version} - Windows x64 portable`));
+		assert.equal(about.detail, `Version ${version}\nBuild ${buildNumber}`);
+		const binary = join(dirname(executablePath), "resources/daemon/ao.exe");
+		for (const args of [["version", "--json"], ["status", "--json"]]) {
+			const result = spawnSync(binary, args, { env, encoding: "utf8", windowsHide: true, timeout: 30_000 });
+			assert.equal(result.status, 0, result.stderr);
+			const metadata = JSON.parse(result.stdout);
+			assert.equal(metadata.version, version);
+			assert.equal(metadata.buildNumber, buildNumber);
+		}
+		for (const path of ["healthz", "readyz"]) {
+			const metadata = await (await fetch(`http://127.0.0.1:13011/${path}`)).json();
+			assert.equal(metadata.version, version);
+			assert.equal(metadata.buildNumber, buildNumber);
+		}
 	} finally {
 		await application.evaluate(() => { globalThis.__restoreFleetAbout(); delete globalThis.__restoreFleetAbout; delete globalThis.__fleetAbout; });
 	}

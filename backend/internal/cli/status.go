@@ -31,9 +31,11 @@ const (
 )
 
 type daemonStatus struct {
-	State daemonState `json:"state"`
-	PID   int         `json:"pid,omitempty"`
-	Port  int         `json:"port,omitempty"`
+	State       daemonState `json:"state"`
+	Version     string      `json:"version,omitempty"`
+	BuildNumber string      `json:"buildNumber,omitempty"`
+	PID         int         `json:"pid,omitempty"`
+	Port        int         `json:"port,omitempty"`
 	// ExecutablePath is the binary the running daemon reports for itself, read
 	// from its own /healthz. It is the authority on which `ao` the app uses,
 	// which the CLI's own os.Executable is not: `ao doctor` may itself be a
@@ -50,6 +52,8 @@ type daemonStatus struct {
 }
 
 type probeResult struct {
+	Version          string `json:"version,omitempty"`
+	BuildNumber      string `json:"buildNumber,omitempty"`
 	Status           string `json:"status"`
 	Service          string `json:"service"`
 	PID              int    `json:"pid"`
@@ -118,6 +122,8 @@ func (c *commandContext) inspectDaemon(ctx context.Context) (daemonStatus, error
 	}
 	st.owned = true
 	st.ExecutablePath = health.ExecutablePath
+	st.Version = health.Version
+	st.BuildNumber = health.BuildNumber
 	st.Health = health.Status
 	if health.Status != "ok" {
 		st.State = stateUnhealthy
@@ -185,6 +191,16 @@ func writeStatus(cmd *cobra.Command, st daemonStatus) error {
 	out := cmd.OutOrStdout()
 	if _, err := fmt.Fprintf(out, "Orchestrator daemon: %s\n", st.State); err != nil {
 		return err
+	}
+	if st.Version != "" {
+		if _, err := fmt.Fprintf(out, "  version: %s\n", st.Version); err != nil {
+			return err
+		}
+	}
+	if st.BuildNumber != "" {
+		if _, err := fmt.Fprintf(out, "  build: %s\n", st.BuildNumber); err != nil {
+			return err
+		}
 	}
 	if st.PID != 0 {
 		if _, err := fmt.Fprintf(out, "  pid: %d\n", st.PID); err != nil {

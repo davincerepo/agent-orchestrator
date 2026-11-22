@@ -9,6 +9,7 @@ import { MAC_TRAFFIC_LIGHT_ROW_HEIGHT, MAC_WINDOW_BUTTON_X, MAC_WINDOW_BUTTON_RA
 import { fleetRuntime, resolveDesktopDaemonLaunch as resolveDaemonLaunch } from "./main/fleet-bootstrap";
 import { stopFleetProcesses } from "./main/fleet-quit";
 import fleetProfile from "../fork-fleet/profile.json";
+import { fleetBuildNumber } from "./shared/desktop-flavor";
 import { finishUpdateQuit } from "./main/update-quit";
 import { acknowledgeMacUpdateRestart } from "./main/mac-update-progress";
 import { consumeUpdateRelaunchFlag } from "./main/update-relaunch-flag";
@@ -3614,7 +3615,7 @@ ipcMain.handle("menu:action", (event, action: string) => {
 				type: "info",
 				title: `About ${app.getName()}`,
 				message: app.getName(),
-				detail: `Version ${app.getVersion()}`,
+				detail: `Version ${app.getVersion()}${fleetBuildNumber ? `\nBuild ${fleetBuildNumber}` : ""}`,
 				buttons: ["OK"],
 			});
 			return;

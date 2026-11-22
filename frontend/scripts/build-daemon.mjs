@@ -74,6 +74,9 @@ if (workOSClientID) {
 }
 if (process.env.AO_DESKTOP_FLAVOR === "fleet-portable") {
 	ldflags.push(`-X ${cliPackage}.desktopFlavor=fleet-portable`);
+	if (process.env.AO_FLEET_BUILD_NUMBER) {
+		ldflags.push(`-X github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta.BuildNumber=${process.env.AO_FLEET_BUILD_NUMBER}`);
+	}
 }
 
 const result = spawnSync("go", ["build", "-ldflags", ldflags.join(" "), "-o", buildOutPath, "./cmd/ao"], {
