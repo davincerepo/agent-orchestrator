@@ -24,6 +24,8 @@ Desktop 和随包 CLI 固定使用 Fleet 配置，不接受普通 `AO_DATA_DIR`�
 
 窗口名称和 Help → About 显示 **AO Fleet**，由 `profile.json` 的 `displayName` 配置。发行名 `Fleet`、`fleet.exe`、包名、数据目录和配置关键字保持不变。侧栏、启动页、托盘和原有多语言文件保持上游实现，没有额外的 Fleet 更新说明页面。
 
+版本号在 `frontend/package.json` 和 lockfile 中跟随官方基线。每次 `package:fleet` 在构建开始时读取 Git HEAD 短提交号，按构建机器本地时间生成 `<short-head>-yyMMddHHmmss` 构建号（24 小时制），固定写入程序；Help → About 分别显示 Version 和 Build。包内 `README-Fleet.txt` 和 ZIP 文件名使用同一构建号，运行时不依赖 Git 或重新生成时间戳。
+
 本地维护分支为 `main-fleet`，功能开发分支为 `fleet/feat/portable`。提交后不自动推送；本地分支更名不会修改远端分支或历史提交。
 
 ## 本地构建
@@ -54,8 +56,8 @@ frontend/out/
       acp-runtime/
       ...
     ...
-  Fleet-<version>-win32-x64.zip
-  Fleet-<version>-win32-x64.zip.sha256
+  Fleet-<version>-<short-head>-<yyMMddHHmmss>-win32-x64.zip
+  Fleet-<version>-<short-head>-<yyMMddHHmmss>-win32-x64.zip.sha256
 ```
 
 构建脚本准备资源、编译、打目录包并压缩，**不强制运行测试**，也不会创建安装器或发布 GitHub Release。原有 `package`、`make`、`publish` 命令保持上游含义；本功能使用单独的 `package:fleet` 入口。

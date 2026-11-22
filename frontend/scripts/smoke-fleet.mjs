@@ -105,6 +105,12 @@ try {
 		about = await application.evaluate(() => globalThis.__fleetAbout);
 		assert.equal(about.title, "About AO Fleet");
 		assert.equal(about.message, "AO Fleet");
+		const version = await application.evaluate(({ app }) => app.getVersion());
+		const readme = readFileSync(join(dirname(executablePath), "README-Fleet.txt"), "utf8");
+		const buildNumber = /^Build ([a-f0-9]{7,40}-\d{12})\r?$/mi.exec(readme)?.[1];
+		assert.ok(buildNumber, "packaged README is missing the Git HEAD and build timestamp");
+		assert.ok(readme.startsWith(`Fleet ${version} - Windows x64 portable`));
+		assert.equal(about.detail, `Version ${version}\nBuild ${buildNumber}`);
 	} finally {
 		await application.evaluate(() => { globalThis.__restoreFleetAbout(); delete globalThis.__restoreFleetAbout; delete globalThis.__fleetAbout; });
 	}
