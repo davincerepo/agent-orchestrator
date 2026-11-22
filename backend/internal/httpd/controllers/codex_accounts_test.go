@@ -525,3 +525,28 @@ func TestCodexAccountEventStreamSendsNamedCachedState(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexCreditsSafeDTOReadBack(t *testing.T) {
+	fixture := codexAccountsFixture()
+	balance := "-0.2500"
+	flag := false
+	at := time.Date(2026, 11, 22, 1, 0, 0, 0, time.UTC)
+	fixture.Accounts[0].Capacity.Credits = &domain.CodexCredits{Balance: &balance, HasCredits: &flag, ObservedAt: at}
+	srv := newCodexAccountServer(t, &fakeCodexAccounts{result: fixture})
+	defer srv.Close()
+	body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/agents/codex/accounts", "")
+	var response controllers.CodexAccountsResponse
+	if status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if err := json.Unmarshal(body, &response); err != nil {
+		t.Fatal(err)
+	}
+	credits := response.Accounts[0].Capacity.Credits
+	if credits == nil || credits.Balance == nil || *credits.Balance != balance || credits.HasCredits == nil || *credits.HasCredits || credits.Unlimited != nil || !credits.ObservedAt.Equal(at) {
+		t.Fatalf("credits = %#v", credits)
+	}
+	if response.Accounts[0].Capacity.ResetCredits.AvailableCount != 2 {
+		t.Fatal("reset credits changed")
+	}
+}

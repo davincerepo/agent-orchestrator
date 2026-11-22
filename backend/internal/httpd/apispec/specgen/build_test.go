@@ -2,6 +2,7 @@ package specgen_test
 
 import (
 	"bytes"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -399,4 +400,39 @@ func TestBuild_Deterministic(t *testing.T) {
 
 func normalizeYAML(in []byte) []byte {
 	return bytes.ReplaceAll(in, []byte("\r\n"), []byte("\n"))
+}
+
+func TestBuild_CodexCreditsContract(t *testing.T) {
+	raw, err := specgen.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]openAPISchemaNode `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	schemas := doc.Components.Schemas
+	if schemas["CodexAccountCapacityResponse"].Properties["credits"].Ref != "#/components/schemas/CodexCreditsResponse" {
+		t.Fatal("credits missing from capacity contract")
+	}
+	capacity := schemas["CodexAccountCapacityResponse"]
+	if !slices.Contains(capacity.Required, "creditsReported") || capacity.Properties["creditsReported"].Type != "boolean" {
+		t.Fatal("credits evidence marker missing from capacity contract")
+	}
+	credits := schemas["CodexCreditsResponse"]
+	if !slices.Equal(credits.Required, []string{"observedAt"}) {
+		t.Fatalf("required = %v", credits.Required)
+	}
+	for field, kind := range map[string]any{"balance": []any{"null", "string"}, "hasCredits": []any{"null", "boolean"}, "unlimited": []any{"null", "boolean"}, "observedAt": "string"} {
+		if !reflect.DeepEqual(credits.Properties[field].Type, kind) {
+			t.Fatalf("%s type = %v", field, credits.Properties[field].Type)
+		}
+	}
+	if credits.Properties["observedAt"].Format != "date-time" {
+		t.Fatal("observation must be a timestamp")
+	}
 }

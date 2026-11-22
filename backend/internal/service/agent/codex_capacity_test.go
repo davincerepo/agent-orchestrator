@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -127,6 +128,7 @@ func TestCodexCapacityFailurePreservesLastKnownStateAsStale(t *testing.T) {
 	record := codexCapacityTestRecord(t.TempDir(), "existing", domain.CodexAccountSourceManaged, now)
 	manager.capacity.updateFromEvent(record.Snapshot.ID, ports.CodexCapacityObservation{
 		ObservedAt: now, Partial: true,
+		CreditsReported: true, Credits: &domain.CodexCredits{Balance: creditsTestBalance("12.34"), ObservedAt: now},
 		Overall: &domain.CodexCapacityBucket{LimitID: "codex", Reached: domain.CodexCapacityNotReached, Primary: &domain.CodexCapacityWindow{UsedPercent: 55}},
 	})
 	manager.capacity.invalidate(record.Snapshot.ID, false)
@@ -136,6 +138,9 @@ func TestCodexCapacityFailurePreservesLastKnownStateAsStale(t *testing.T) {
 	}
 	if snapshot.State != domain.CodexCapacityAvailable || snapshot.Freshness != domain.AgentReadinessStale || snapshot.ReasonCode != domain.CodexCapacityReasonCheckFailed {
 		t.Fatalf("failure did not preserve stale known state: %#v", snapshot)
+	}
+	if snapshot.Credits == nil || *snapshot.Credits.Balance != "12.34" || !snapshot.Credits.ObservedAt.Equal(now) {
+		t.Fatal("failed read changed credits/time")
 	}
 }
 
@@ -404,3 +409,159 @@ func TestSparseCodexCapacityEventPreservesAdditionalBuckets(t *testing.T) {
 }
 
 func testStringPointer(value string) *string { return &value }
+
+func TestCodexCreditsMergeOwnershipAndInvalidation(t *testing.T) {
+	at := time.Date(2026, 11, 22, 1, 0, 0, 0, time.UTC)
+	balance := "-0.25"
+	has := false
+	credits := &domain.CodexCredits{Balance: &balance, HasCredits: &has, ObservedAt: at}
+	observation := ports.CodexCapacityObservation{Credits: credits, CreditsReported: true, ObservedAt: at}
+	current := capacitySnapshotFromObservation(observation, at, at)
+	*credits.Balance = "mutated"
+	if *current.Credits.Balance != "-0.25" {
+		t.Fatal("snapshot aliases source")
+	}
+	later := at.Add(time.Minute)
+	omitted := mergeCapacityObservation(current, ports.CodexCapacityObservation{Partial: true, ObservedAt: later}, later)
+	if !reflect.DeepEqual(omitted.Credits, current.Credits) || omitted.Credits == current.Credits {
+		t.Fatal("sparse omission lost value/time or aliases")
+	}
+	cleared := mergeCapacityObservation(current, ports.CodexCapacityObservation{Partial: true, CreditsReported: true, ObservedAt: later}, later)
+	if cleared.Credits != nil {
+		t.Fatal("explicit null did not clear")
+	}
+	replacement := &domain.CodexCredits{Balance: creditsTestBalance("0"), ObservedAt: later}
+	updated := mergeCapacityObservation(current, ports.CodexCapacityObservation{Partial: true, CreditsReported: true, Credits: replacement, ObservedAt: later}, later)
+	if updated.Credits == nil || *updated.Credits.Balance != "0" || !updated.Credits.ObservedAt.Equal(later) || updated.Credits.HasCredits != nil {
+		t.Fatal("replacement did not preserve new value, time and missing flag")
+	}
+	*replacement.Balance = "caller"
+	if *updated.Credits.Balance != "0" {
+		t.Fatal("updated credits alias source")
+	}
+
+	full := mergeCapacityObservation(current, ports.CodexCapacityObservation{ObservedAt: later}, later)
+	if full.Credits != nil {
+		t.Fatal("full absence retained credits")
+	}
+	manager := newTestCodexAccountManager(t, nil, nil)
+	manager.capacity.now = func() time.Time { return at }
+	manager.capacity.replace("A", current, "test")
+	manager.capacity.replace("B", current, "test")
+	*current.Credits.Balance = "outside"
+	a := manager.capacity.snapshot("A")
+	*a.Credits.HasCredits = true
+	if *manager.capacity.snapshot("A").Credits.HasCredits || *manager.capacity.snapshot("B").Credits.HasCredits {
+		t.Fatal("boolean pointer ownership leaked")
+	}
+	*a.Credits.Balance = "caller"
+	if *manager.capacity.snapshot("A").Credits.Balance != "-0.25" || *manager.capacity.snapshot("B").Credits.Balance != "-0.25" {
+		t.Fatal("snapshot/account ownership leaked")
+	}
+	retained := manager.capacity.preserveFailure("A", domain.CodexCapacityReasonCheckFailed, "failed")
+	if retained.Credits == nil || !retained.Credits.ObservedAt.Equal(at) {
+		t.Fatal("failure lost credits/time")
+	}
+	manager.capacity.invalidate("A", true)
+	if manager.capacity.snapshot("A").Credits != nil || manager.capacity.snapshot("B").Credits == nil {
+		t.Fatal("invalidation crossed accounts")
+	}
+	manager.capacity.removeAccounts([]string{"B"})
+	if manager.capacity.snapshot("B").Credits != nil {
+		t.Fatal("removal retained credits")
+	}
+}
+
+func creditsTestBalance(value string) *string { return &value }
+
+func TestCodexCreditsConcurrentSnapshots(t *testing.T) {
+	manager := newTestCodexAccountManager(t, nil, nil)
+	at := time.Date(2026, 11, 22, 1, 0, 0, 0, time.UTC)
+	manager.capacity.now = func() time.Time { return at }
+	var workers sync.WaitGroup
+	for range 4 {
+		workers.Go(func() {
+			for range 100 {
+				observation := ports.CodexCapacityObservation{Partial: true, CreditsReported: true, Credits: &domain.CodexCredits{Balance: creditsTestBalance("0"), ObservedAt: at}, ObservedAt: at}
+				manager.capacity.updateFromEvent("A", observation)
+				*observation.Credits.Balance = "caller"
+				snapshot := manager.capacity.snapshot("A")
+				if *snapshot.Credits.Balance != "0" {
+					t.Error("shared credits pointer")
+				}
+				*snapshot.Credits.Balance = "reader"
+			}
+		})
+	}
+	workers.Wait()
+}
+
+func TestCodexCreditsEvidenceFromReadsEventsFailureAndInvalidation(t *testing.T) {
+	at := time.Date(2026, 11, 21, 20, 59, 0, 0, time.UTC)
+	supported := domain.CodexCapabilityObservation{State: domain.CodexCapabilitySupported}
+	client := &fakeCodexAccountClient{capacityErr: errors.New("mock read failure")}
+	factory := &fakeCodexAccountFactory{capabilities: domain.CodexAccountCapabilities{CapacityRead: supported}, open: func(ports.CodexAccountContext) (ports.CodexAccountClient, error) { return client, nil }}
+	manager := newTestCodexAccountManager(t, factory, nil)
+	manager.now = func() time.Time { return at }
+	manager.capacity.now = manager.now
+	record := codexCapacityTestRecord(t.TempDir(), "existing", domain.CodexAccountSourceManaged, at)
+	cold, err := manager.capacity.ensureOne(context.Background(), record, factory.capabilities, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cold.Credits != nil || cold.CreditsReported {
+		t.Fatal("cold failed read invented credits evidence")
+	}
+	sparse := mergeCapacityObservation(cold, ports.CodexCapacityObservation{Partial: true, ObservedAt: at}, at)
+	if sparse.CreditsReported {
+		t.Fatal("sparse omission invented clear evidence")
+	}
+	known := ports.CodexCapacityObservation{Partial: true, CreditsReported: true, Credits: &domain.CodexCredits{Balance: creditsTestBalance("12.3400"), ObservedAt: at}, ObservedAt: at}
+	manager.capacity.updateFromEvent(record.Snapshot.ID, known)
+	manager.capacity.updateFromEvent("B", known)
+	manager.capacity.invalidate(record.Snapshot.ID, false)
+	failed, err := manager.capacity.ensureOne(context.Background(), record, factory.capabilities, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !failed.CreditsReported || failed.Credits == nil || *failed.Credits.Balance != "12.3400" || !failed.Credits.ObservedAt.Equal(at) {
+		t.Fatal("warm failure lost evidence/value/time")
+	}
+	for _, observation := range []ports.CodexCapacityObservation{
+		{ObservedAt: at},
+		{Partial: true, CreditsReported: true, ObservedAt: at},
+	} {
+		snapshot := mergeCapacityObservation(failed, observation, at)
+		if !snapshot.CreditsReported || snapshot.Credits != nil {
+			t.Fatal("completed absent or explicit null did not clear")
+		}
+		next := mergeCapacityObservation(snapshot, ports.CodexCapacityObservation{Partial: true, ObservedAt: at}, at)
+		if !next.CreditsReported || next.Credits != nil {
+			t.Fatal("sparse omission erased clear evidence")
+		}
+	}
+	manager.capacity.invalidate(record.Snapshot.ID, true)
+	cleared := manager.capacity.snapshot(record.Snapshot.ID)
+	if !cleared.CreditsReported || cleared.Credits != nil {
+		t.Fatal("account invalidation did not establish clear")
+	}
+	afterFailure, err := manager.capacity.ensureOne(context.Background(), record, factory.capabilities, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !afterFailure.CreditsReported || afterFailure.Credits != nil {
+		t.Fatal("failed read erased explicit invalidation")
+	}
+	afterFailure = manager.capacity.preserveFailure(record.Snapshot.ID, domain.CodexCapacityReasonCheckFailed, "mock failure")
+	if !afterFailure.CreditsReported || afterFailure.Credits != nil {
+		t.Fatal("failed gate erased explicit invalidation")
+	}
+	manager.capacity.updateFromEvent(record.Snapshot.ID, ports.CodexCapacityObservation{Partial: true, ObservedAt: at})
+	if got := manager.capacity.snapshot(record.Snapshot.ID); !got.CreditsReported || got.Credits != nil {
+		t.Fatal("cold sparse omission erased explicit clear")
+	}
+	other := manager.capacity.snapshot("B")
+	if other.Credits == nil || *other.Credits.Balance != "12.3400" || !other.Credits.ObservedAt.Equal(at) {
+		t.Fatal("account clear crossed B")
+	}
+}

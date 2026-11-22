@@ -8,6 +8,7 @@
 
 | 分支 | 范围 | 说明文件（合入后提供） |
 | --- | --- | --- |
+| `fleet/feat/codex-credits` | Default subscription credits in the existing capacity response | [codex-credits.md](codex-credits.md) |
 | `fleet/feat/agent-commands` | 项目查询与派单范围、1 MiB 消息；steer 使用官方实现 | [agent-commands.md](agent-commands.md) |
 | `fleet/feat/model-parameters` | 官方 Effort、Codex Fast、参数恢复与反显 | [model-parameters.md](model-parameters.md) |
 | `fleet/feat/prompt-refresh` | 会话提示词重载：复制 provider 会话替换 standing prompt（codex/claude-code Chat） | [prompt-refresh.md](prompt-refresh.md) |

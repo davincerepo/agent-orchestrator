@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -171,3 +172,62 @@ func TestUsageNormalizationNamesUnitsAndSelectsLatestValidDay(t *testing.T) {
 		t.Fatalf("observed at = %v, want UTC", observed.ObservedAt)
 	}
 }
+
+func TestCapacityCreditsDefaultPresenceAndDecimal(t *testing.T) {
+	at := time.Date(2026, 11, 22, 1, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, field     string
+		present, object bool
+		balance         string
+		has, unlimited  *bool
+	}{
+		{name: "absent"},
+		{name: "null", field: `,"credits":null`, present: true},
+		{name: "zero", field: `,"credits":{"balance":"0","hasCredits":false,"unlimited":false}`, present: true, object: true, balance: "0", has: creditsBool(false), unlimited: creditsBool(false)},
+		{name: "decimal", field: `,"credits":{"balance":"12.3400","hasCredits":true}`, present: true, object: true, balance: "12.3400", has: creditsBool(true)},
+		{name: "negative", field: `,"credits":{"balance":"-0.25"}`, present: true, object: true, balance: "-0.25"},
+		{name: "unlimited", field: `,"credits":{"unlimited":true}`, present: true, object: true, unlimited: creditsBool(true)},
+		{name: "malformed balance", field: `,"credits":{"balance":"NaN","hasCredits":true}`, present: true, object: true, has: creditsBool(true)},
+		{name: "wrong types", field: `,"credits":{"balance":0,"hasCredits":"true","unlimited":1}`, present: true, object: true},
+		{name: "malformed object", field: `,"credits":[]`, present: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var envelope capacityReadEnvelope
+			body := `{"rateLimits":{"primary":{"usedPercent":100}` + tc.field + `},"rateLimitsByLimitId":{"one":{"credits":{"balance":"999"}},"two":{"credits":{"balance":"888"}}}}`
+			if err := json.Unmarshal([]byte(body), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			events := normalizeNotification(notification{Method: codexproto.MethodAccountRateLimitsUpdated, Params: json.RawMessage(body)}, at)
+			if len(events) != 1 || events[0].RateLimits == nil || events[0].RateLimits.CodexCapacity == nil {
+				t.Fatal("native update lost capacity")
+			}
+			update := events[0].RateLimits.CodexCapacity
+			if !update.Partial || update.CreditsReported != tc.present || !reflect.DeepEqual(update.Credits, capacityObservationFromEnvelope(envelope, at, true).Credits) {
+				t.Fatal("native update lost credits presence")
+			}
+			for _, partial := range []bool{false, true} {
+				got := capacityObservationFromEnvelope(envelope, at, partial)
+				if got.CreditsReported != tc.present || (got.Credits != nil) != tc.object {
+					t.Fatalf("presence: %#v", got)
+				}
+				if got.Credits == nil {
+					continue
+				}
+				if !got.Credits.ObservedAt.Equal(at) {
+					t.Fatal("wrong receive time")
+				}
+				if tc.balance == "" {
+					if got.Credits.Balance != nil {
+						t.Fatal("invented balance")
+					}
+				} else if got.Credits.Balance == nil || *got.Credits.Balance != tc.balance {
+					t.Fatalf("balance = %v", got.Credits.Balance)
+				}
+				if !reflect.DeepEqual(got.Credits.HasCredits, tc.has) || !reflect.DeepEqual(got.Credits.Unlimited, tc.unlimited) {
+					t.Fatal("flag presence changed")
+				}
+			}
+		})
+	}
+}
+func creditsBool(value bool) *bool { return &value }

@@ -54,6 +54,11 @@ func newCodexCapacityCoordinator(manager *codexAccountManager) *codexCapacityCoo
 	}
 }
 
+func cloneCapacityCredits(snapshot domain.CodexCapacitySnapshot) domain.CodexCapacitySnapshot {
+	snapshot.Credits = snapshot.Credits.Clone()
+	return snapshot
+}
+
 func uncheckedCodexCapacity() domain.CodexCapacitySnapshot {
 	return domain.CodexCapacitySnapshot{
 		State: domain.CodexCapacityUnknown, Freshness: domain.AgentReadinessStale,
@@ -64,6 +69,7 @@ func uncheckedCodexCapacity() domain.CodexCapacitySnapshot {
 
 func unavailableCodexCapacity() domain.CodexCapacitySnapshot {
 	snapshot := uncheckedCodexCapacity()
+	snapshot.CreditsReported = true
 	snapshot.ReasonCode = domain.CodexCapacityReasonAccountUnavailable
 	snapshot.Reason = "This Codex account is unavailable, so capacity cannot be checked."
 	return snapshot
@@ -73,7 +79,7 @@ func (c *codexCapacityCoordinator) snapshot(accountID string) domain.CodexCapaci
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if state := c.accounts[accountID]; state != nil {
-		return state.snapshot
+		return cloneCapacityCredits(state.snapshot)
 	}
 	return uncheckedCodexCapacity()
 }
@@ -114,13 +120,13 @@ func (c *codexCapacityCoordinator) ensureOne(ctx context.Context, record codexAc
 	now := c.now()
 	fresh := state.snapshot.CheckedAt != nil && now.Sub(*state.snapshot.CheckedAt) < codexCapacityDisplayTTL
 	if !state.invalidated && fresh {
-		snapshot := state.snapshot
+		snapshot := cloneCapacityCredits(state.snapshot)
 		c.mu.Unlock()
 		c.logger.Debug("Codex account capacity cache hit", "account_id", record.Snapshot.ID, "source", record.Snapshot.Source, "trigger", "display", "cache", "hit")
 		return snapshot, nil
 	}
 	if !bypassBackoff && !state.nextRetryAt.IsZero() && now.Before(state.nextRetryAt) {
-		snapshot := state.snapshot
+		snapshot := cloneCapacityCredits(state.snapshot)
 		nextRetryAt := state.nextRetryAt
 		c.mu.Unlock()
 		c.logger.Debug("Codex account capacity retry deferred", "account_id", record.Snapshot.ID, "source", record.Snapshot.Source, "trigger", "display", "cache", "retry_delay", "next_retry_at", nextRetryAt)
@@ -196,7 +202,7 @@ func (c *codexCapacityCoordinator) authGate(record codexAccountRecord, capabilit
 }
 
 func staticCodexCapacity(state domain.CodexCapacityState, code, reason string) domain.CodexCapacitySnapshot {
-	return domain.CodexCapacitySnapshot{State: state, Freshness: domain.AgentReadinessFresh, ReasonCode: code, Reason: reason, AdditionalBuckets: []domain.CodexCapacityBucket{}}
+	return domain.CodexCapacitySnapshot{CreditsReported: true, State: state, Freshness: domain.AgentReadinessFresh, ReasonCode: code, Reason: reason, AdditionalBuckets: []domain.CodexCapacityBucket{}}
 }
 
 func (c *codexCapacityCoordinator) runRead(record codexAccountRecord, call *capacityReadCall, attemptedAt time.Time) {
@@ -289,7 +295,7 @@ func (c *codexCapacityCoordinator) retryAfterDeviceChange(accountID string, call
 		call.retry = true
 		close(call.done)
 	}
-	result := state.snapshot
+	result := cloneCapacityCredits(state.snapshot)
 	c.mu.Unlock()
 	c.publish(accountID, &result)
 }
@@ -302,7 +308,7 @@ func (c *codexCapacityCoordinator) finishCredentialRejected(accountID string, at
 		state.call = nil
 		close(call.done)
 	}
-	result := state.snapshot
+	result := cloneCapacityCredits(state.snapshot)
 	c.mu.Unlock()
 	c.logger.Info("Codex account capacity read completed", "account_id", accountID, "trigger", "capacity", "source", "direct", "duration_ms", c.now().Sub(attemptedAt).Milliseconds(), "outcome", result.State, "failure_category", "oauth_token_revoked")
 }
@@ -345,7 +351,7 @@ func (c *codexCapacityCoordinator) finishSuccess(accountID string, observation p
 		close(call.done)
 	}
 	generation := state.generation
-	result := state.snapshot
+	result := cloneCapacityCredits(state.snapshot)
 	c.mu.Unlock()
 	c.scheduleResetInvalidation(accountID, generation, result)
 	c.logger.Info("Codex account capacity updated", "account_id", accountID, "trigger", "capacity", "source", source, "duration_ms", receivedAt.Sub(attemptedAt).Milliseconds(), "outcome", result.State, "classification", map[bool]string{true: "partial", false: "full"}[observation.Partial])
@@ -365,7 +371,9 @@ func (c *codexCapacityCoordinator) finishFailure(accountID string, attemptedAt t
 	if state.snapshot.CheckedAt != nil {
 		state.snapshot.Freshness = domain.AgentReadinessStale
 	} else {
+		credits, reported := state.snapshot.Credits, state.snapshot.CreditsReported
 		state.snapshot = uncheckedCodexCapacity()
+		state.snapshot.Credits, state.snapshot.CreditsReported = credits, reported
 	}
 	state.snapshot.AttemptedAt = &attemptedAt
 	state.snapshot.ReasonCode, state.snapshot.Reason = code, reason
@@ -379,7 +387,7 @@ func (c *codexCapacityCoordinator) finishFailure(accountID string, attemptedAt t
 		state.call = nil
 		close(call.done)
 	}
-	result := state.snapshot
+	result := cloneCapacityCredits(state.snapshot)
 	c.mu.Unlock()
 	c.publish(accountID, &result)
 	c.logger.Info("Codex account capacity read completed", "account_id", accountID, "trigger", "capacity", "source", "direct", "duration_ms", c.now().Sub(attemptedAt).Milliseconds(), "outcome", result.State, "failure_category", code, "next_retry_at", nextRetryAt)
@@ -391,6 +399,8 @@ func capacitySnapshotFromObservation(observation ports.CodexCapacityObservation,
 		Plan: observation.Plan, Overall: observation.Overall,
 		AdditionalBuckets: append([]domain.CodexCapacityBucket(nil), observation.AdditionalBuckets...),
 		ResetCredits:      observation.ResetCredits,
+		Credits:           observation.Credits.Clone(),
+		CreditsReported:   !observation.Partial || observation.CreditsReported || observation.Credits != nil,
 		ReasonCode:        domain.CodexCapacityReasonCheckInconclusive, Reason: "Codex did not report a trustworthy overall capacity window.",
 	}
 	if snapshot.AdditionalBuckets == nil {
@@ -456,10 +466,14 @@ func (c *codexCapacityCoordinator) updateFromEvent(accountID string, observation
 }
 
 func mergeCapacityObservation(current domain.CodexCapacitySnapshot, observation ports.CodexCapacityObservation, receivedAt time.Time) domain.CodexCapacitySnapshot {
+	if observation.Partial && !observation.CreditsReported {
+		observation.Credits = current.Credits
+		observation.CreditsReported = current.CreditsReported
+	}
 	if !observation.Partial || current.CheckedAt == nil {
 		return capacitySnapshotFromObservation(observation, receivedAt, receivedAt)
 	}
-	merged := ports.CodexCapacityObservation{Plan: current.Plan, Overall: current.Overall, AdditionalBuckets: current.AdditionalBuckets, ResetCredits: current.ResetCredits, ObservedAt: receivedAt, Partial: true}
+	merged := ports.CodexCapacityObservation{Plan: current.Plan, Overall: current.Overall, AdditionalBuckets: current.AdditionalBuckets, ResetCredits: current.ResetCredits, Credits: current.Credits, CreditsReported: current.CreditsReported, ObservedAt: receivedAt, Partial: true}
 	if observation.Plan != nil {
 		merged.Plan = observation.Plan
 	}
@@ -487,6 +501,10 @@ func mergeCapacityObservation(current domain.CodexCapacitySnapshot, observation 
 			merged.Overall = &mergedOverall
 		}
 	}
+	if observation.CreditsReported {
+		merged.Credits = observation.Credits
+		merged.CreditsReported = true
+	}
 	if observation.ResetCredits != nil {
 		merged.ResetCredits = observation.ResetCredits
 	}
@@ -508,7 +526,7 @@ func (c *codexCapacityCoordinator) invalidateAfterReset(accountID string) {
 	state.invalidated = true
 	state.nextRetryAt = time.Time{}
 	state.generation++
-	snapshot := state.snapshot
+	snapshot := cloneCapacityCredits(state.snapshot)
 	c.mu.Unlock()
 	c.publish(accountID, &snapshot)
 }
@@ -519,11 +537,13 @@ func (c *codexCapacityCoordinator) preserveFailure(accountID, code, reason strin
 	if state.snapshot.CheckedAt != nil {
 		state.snapshot.Freshness = domain.AgentReadinessStale
 	} else {
+		credits, reported := state.snapshot.Credits, state.snapshot.CreditsReported
 		state.snapshot = uncheckedCodexCapacity()
+		state.snapshot.Credits, state.snapshot.CreditsReported = credits, reported
 	}
 	state.snapshot.ReasonCode, state.snapshot.Reason = code, reason
 	state.invalidated = true
-	result := state.snapshot
+	result := cloneCapacityCredits(state.snapshot)
 	c.mu.Unlock()
 	c.publish(accountID, &result)
 	return result
@@ -533,7 +553,7 @@ func (c *codexCapacityCoordinator) replace(accountID string, snapshot domain.Cod
 	c.mu.Lock()
 	state := c.ensureStateLocked(accountID)
 	changed := !reflect.DeepEqual(state.snapshot, snapshot)
-	state.snapshot = snapshot
+	state.snapshot = cloneCapacityCredits(snapshot)
 	state.invalidated = false
 	state.failures = 0
 	state.nextRetryAt = time.Time{}
@@ -543,7 +563,7 @@ func (c *codexCapacityCoordinator) replace(accountID string, snapshot domain.Cod
 		c.publish(accountID, &snapshot)
 		c.logger.Debug("Codex account capacity state changed", "account_id", accountID, "trigger", trigger, "outcome", snapshot.State)
 	}
-	return snapshot
+	return cloneCapacityCredits(snapshot)
 }
 
 func (c *codexCapacityCoordinator) invalidate(accountID string, clearSnapshot bool) {
@@ -551,6 +571,7 @@ func (c *codexCapacityCoordinator) invalidate(accountID string, clearSnapshot bo
 	state := c.ensureStateLocked(accountID)
 	if clearSnapshot {
 		state.snapshot = uncheckedCodexCapacity()
+		state.snapshot.CreditsReported = true
 	}
 	state.snapshot.Freshness = domain.AgentReadinessStale
 	state.snapshot.ReasonCode = domain.CodexCapacityReasonInvalidated
@@ -558,7 +579,7 @@ func (c *codexCapacityCoordinator) invalidate(accountID string, clearSnapshot bo
 	state.invalidated = true
 	state.nextRetryAt = time.Time{}
 	state.generation++
-	snapshot := state.snapshot
+	snapshot := cloneCapacityCredits(state.snapshot)
 	c.mu.Unlock()
 	c.publish(accountID, &snapshot)
 }
