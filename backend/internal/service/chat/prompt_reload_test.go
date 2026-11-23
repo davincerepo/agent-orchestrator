@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
@@ -247,6 +248,53 @@ func TestReloadStandingPromptUsesDriverRefresherForFilePreparedCopies(t *testing
 	}
 	if len(h.state.resumes) != 1 || h.state.resumes[0].ProviderConversationID != "transcript-replaced" {
 		t.Fatalf("resume calls = %#v, want one resume of the copied conversation", h.state.resumes)
+	}
+}
+
+func TestReloadStandingPromptPreservesSettledHistory(t *testing.T) {
+	for _, driverRefresher := range []bool{false, true} {
+		t.Run(fmt.Sprintf("driverRefresher=%t", driverRefresher), func(t *testing.T) {
+			h := newReloadHarness(t, driverRefresher)
+			ctx := context.Background()
+			controller, err := h.svc.Controller(testSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			completeTurn(t, &harness{svc: h.svc, conv: h.source.fakeConversation}, "before reload", "provider-turn-1")
+			before := awaitStoreSnapshot(t, h.st, controller.ConversationID(), func(snapshot store.ConversationSnapshot) bool {
+				return len(snapshot.Turns) == 1 && snapshot.Turns[0].State == domain.TurnStateCompleted
+			})
+			requireMessageTexts(t, before.Messages, []string{"before reload", "reply to before reload"})
+
+			result, err := h.svc.ReloadChatPrompt(ctx, testSession, "new standing prompt")
+			if err != nil {
+				t.Fatalf("ReloadChatPrompt: %v", err)
+			}
+			branch, err := h.st.ConversationBranch(ctx, controller.ConversationID(), result.BranchID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if branch.ForkAfterSequence != before.Conversation.LatestSequence {
+				t.Errorf("fork sequence = %d, want settled head %d", branch.ForkAfterSequence, before.Conversation.LatestSequence)
+			}
+			after, err := h.st.LoadConversationSnapshot(ctx, controller.ConversationID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireMessageTexts(t, after.Messages, []string{"before reload", "reply to before reload"})
+			if len(after.Turns) != 1 || after.Turns[0].ID != before.Turns[0].ID {
+				t.Fatalf("reload changed settled turns: %+v", after.Turns)
+			}
+
+			h.replaced.turnSeq = 1
+			completeTurn(t, &harness{svc: h.svc, conv: h.replaced}, "after reload", "provider-turn-2")
+			continued := awaitStoreSnapshot(t, h.st, controller.ConversationID(), func(snapshot store.ConversationSnapshot) bool {
+				return len(snapshot.Turns) == 2 && snapshot.Turns[1].State == domain.TurnStateCompleted
+			})
+			requireMessageTexts(t, continued.Messages, []string{
+				"before reload", "reply to before reload", "after reload", "reply to after reload",
+			})
+		})
 	}
 }
 

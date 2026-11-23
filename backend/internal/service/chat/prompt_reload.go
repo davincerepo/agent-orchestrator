@@ -87,7 +87,13 @@ func (s *Service) ReloadChatPrompt(
 			source.AbortHandoff()
 		}
 	}()
-	sourceBranch, err := s.store.ConversationBranch(ctx, source.conversation.ID, source.conversation.ActiveBranchID)
+	// The controller keeps its launch snapshot; completed turns advance only the
+	// durable head. Read it after fencing intake so the copy retains every turn.
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return ports.ChatPromptReloadResult{}, fmt.Errorf("load conversation for prompt reload: %w", err)
+	}
+	sourceBranch, err := s.store.ConversationBranch(ctx, conversation.ID, conversation.ActiveBranchID)
 	if err != nil {
 		return ports.ChatPromptReloadResult{}, fmt.Errorf("load active conversation branch: %w", err)
 	}
@@ -150,12 +156,11 @@ func (s *Service) ReloadChatPrompt(
 		ID: branchID, ConversationID: source.conversation.ID, SessionID: id,
 		ProviderConversationID: providerConversationID, ParentBranchID: sourceBranch.ID,
 		// Nothing is replaced: the fork point is the conversation's settled head.
-		ForkAfterSequence: source.conversation.LatestSequence,
+		ForkAfterSequence: conversation.LatestSequence,
 		CreatedAt:         s.now(), Strategy: domain.ConversationBranchStrategyNative,
 		ProviderScopeID:   "",
 		ProviderIDsScoped: sourceBranch.ProviderIDsScoped,
 	}
-	conversation := source.conversation
 	conversation.ActiveBranchID = branchID
 	replacement := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider,
 		s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
