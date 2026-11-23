@@ -13,6 +13,7 @@
 
 - 仅支持 Chat 模式的 codex 与 claude-code；其他 provider 返回 `PROMPT_RELOAD_UNSUPPORTED`。
 - 会话有运行中 turn 或排队消息时拒绝（`CHAT_TURN_RUNNING`），空闲后重试。
+- 空闲门禁后从数据库读取最新历史截点，包含控制器启动后完成的对话。
 - 提示词替换后，`startConfigs` 缓存同步更新：后续编辑/分支操作不会把旧提示词带回 provider。
 
 ## 机制（实验验证，2026-09-27）
