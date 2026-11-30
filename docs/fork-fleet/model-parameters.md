@@ -3,7 +3,7 @@
 分支：`fleet/feat/model-parameters`。Effort 配置、Session 快照、存储和选择控件使用官方实现；Fleet 补充 Codex Fast 的持久默认值与原生参数恢复、反显。官方 `fastMode` 只在当前 Chat 控制器内保存，重启后回到常规模式；Fleet 的 `serviceTier` 负责项目默认值和会话参数的持久保存与恢复。本分支因依赖官方新增的 Session `Effort` 字段而更新 common，普通官方同步不再要求各功能分支跟进。
 
 - `serviceTier`：`priority` 开启 Fast，`default` 明确关闭，未设置时继承。只向 Codex 传递；界面仅对能力目录声明支持的模型显示 Fast，未知自定义模型不借用其他模型的能力。
-- Codex Chat 的模型菜单、输入框添加菜单和收藏配置统一按 `serviceTier` 显示和保存 Fast；尚未指定 tier 时沿用官方临时 `fastMode` 选择。手动开关写入 `priority` / `default` 并清除临时选择，确保关闭可覆盖项目配置的 Fast 默认值；切换模型时只向支持 Fast 的目标保留开启状态。
+- Codex Chat 沿用官方模型菜单中的 Fast 控件，按 `serviceTier` 显示和保存；不在输入框添加菜单重复提供 Fast 开关。尚未指定 tier 时沿用官方临时 `fastMode` 选择。手动开关写入 `priority` / `default` 并清除临时选择，确保关闭可覆盖项目配置的 Fast 默认值；切换模型时只向支持 Fast 的目标保留开启状态。
 - Worker、Orchestrator、Reviewer 可独立保存默认值；新任务和 Chat 下一轮可覆盖。Reviewer 角色配置优先于公共配置，恢复已有会话不套用后来修改的项目默认值。
 - Chat 重连持久 provider 后按需读取已加载线程的真实设置；线程通知更新反显。进入会话重新查询，失败显示未确认，不拿全局默认或旧缓存冒充真实值。
 - Codex 模型查询先读取 `model/list`，随后与 turn 下发串行确认线程参数并构造返回值，避免进入会话时恰逢发送消息、`turn/start` 使缓存失效而误报 `Model parameters could not be confirmed`。目录读取期间仍可发送消息；真实参数读取失败仍显示未确认，重新进入会话可重试。
