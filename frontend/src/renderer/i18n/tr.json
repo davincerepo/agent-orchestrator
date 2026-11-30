@@ -1,4 +1,9 @@
 {
+	"terminal.parameters.waiting": "Arka plan hizmeti bekleniyor",
+	"terminal.parameters.checking": "Kaydedilen parametreler denetleniyor…",
+	"terminal.parameters.unconfirmed": "Doğrulanmadı · yeniden denemek için terminali tekrar açın",
+	"terminal.parameters.saved": "Kaydedilen parametreler",
+	"terminal.parameters.hint": "Codex tarafından son kaydedilen parametreler. Terminalin henüz kaydetmediği değişiklikler bir sonraki açışınızda görünebilir.",
 	"issueArtifact.add": "GitHub kaydına ekle",
 	"issueArtifact.addLatest": "En son sürümü GitHub kaydına ekle",
 	"issueArtifact.unconfirmed": "Yükleme doğrulanamadı",
