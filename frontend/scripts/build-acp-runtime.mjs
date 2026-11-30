@@ -15,6 +15,10 @@ import {
 	archiveExtraction,
 	createWorkDirectory,
 	npmInvocation,
+	patchClaudeBackgroundTasks,
+	patchClaudeCompactionStatus,
+	patchClaudeContextUsage,
+	patchClaudeHibernationCheck,
 	patchClaudeRetryDetails,
 	pruneNodeDistribution,
 	runtimeSourceFiles,
@@ -83,6 +87,10 @@ for (const source of runtimeSources) {
 const npm = npmInvocation(["ci", "--omit=dev", "--omit=optional", "--ignore-scripts"]);
 run(npm.command, npm.args, { cwd: outDir });
 patchClaudeRetryDetails(claudeAdapter);
+patchClaudeBackgroundTasks(claudeAdapter);
+patchClaudeHibernationCheck(claudeAdapter);
+patchClaudeContextUsage(claudeAdapter);
+patchClaudeCompactionStatus(claudeAdapter);
 
 // The Claude Agent SDK declares platform-native Claude executables as optional
 // dependencies. --omit=optional excludes them; this removal is defense-in-depth.
