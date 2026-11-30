@@ -80,10 +80,12 @@ Codex 时序略不同：③ 的 `thread/start` 带 `developerInstructions` 时�
 
 - 依赖 codex `thread/inject_items`（0.157.0 无实验门禁）与 Claude transcript 的 `prompt_snapshot`
   附件类型；上游格式变化时以实验脚本（本分支 PR 描述附结果）重新验证。
-- **集成 checklist**（与 `fleet/feat/model-parameters` 共存时，作为 merge 冲突解决的语义部分补上，
-  common 尚无这些字段故分支代码不可直接引用）：
-  - codexappserver `RefreshStandingPrompt`：快照读取 `threadServiceTier` 并在替换线程的
-    `thread/start` 参数带 `serviceTier`；
-  - service/chat `ReloadStandingPrompt` 的 Resume 配置带 `cfg.ServiceTier`。
-  待这些字段随上游进入 common 后，本分支 rebase 即可直接引用，此条撤下。
+- **尚未完成的 Fast 参数集成**：与 `fleet/feat/model-parameters` 共存时，`branchLaunchConfig`
+  已通过共享设置 helper 得到 `cfg.ServiceTier`，但提示词重载构造的 `ChatResumeConfig` 尚未转发它；
+  Codex 的 `RefreshStandingPrompt` 创建替换线程时也只复制 model/effort，尚未保留实时 service tier。
+  AO 已保存的 tier 可在后续 turn 下发，但不能据此声称替换线程创建和立即恢复时已继承 Fast。
+  这不是等待官方或 common 增加字段的问题，仍需在当前重载流程补齐转发及回归验证。
+- 历史参考实现 `3982e1e48c`
+  曾处理旧版重载的 tier 转发，但不是当前 `main-fleet` 的祖先；这部分不能标为“已被官方替代”，
+  也不能整笔重放旧实现代替对当前 provider 启动、恢复链的修正。
 - 连续两次重载的回归测试随 `main-fleet` 集成补充。
