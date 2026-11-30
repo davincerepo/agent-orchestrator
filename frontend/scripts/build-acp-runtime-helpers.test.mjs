@@ -124,6 +124,7 @@ describe("Claude 0.93 hibernation admission", () => {
     session.settled = taskId;
 }
 function update(session, message) { session.lastSessionState = message.state; }
+function reconcile(session, message) { switch (message.subtype) { case "background_tasks_changed": break; } }
 connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));`);
 		expect(patchClaudeHibernationCheck(path)).toBe(true);
 		expect(patchClaudeHibernationCheck(path)).toBe(false);
@@ -143,6 +144,69 @@ connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => 
 		expect(check()).toBe(true);
 		session.lastSessionState = "running";
 		expect(check()).toBe(false);
+	});
+
+	it.skipIf(!nativeAdapterAvailable)("holds native level removals once and ignores repeated empty or foreground-only levels", async () => {
+		const native = readFileSync(join(nativeRuntimeRoot, "dist/acp-agent.js"), "utf8");
+		const settleStart = native.indexOf("function settleLiveBackgroundTask(session, taskId) {");
+		const settleEnd = native.indexOf("\n}", settleStart) + 2;
+		const levelStart = native.indexOf('case "background_tasks_changed":');
+		const levelEnd = native.indexOf("\n                            default:", levelStart);
+		expect(settleStart).toBeGreaterThanOrEqual(0);
+		expect(levelEnd).toBeGreaterThan(levelStart);
+		const settle = native.slice(settleStart, settleEnd)
+			.replace("    session.aoTaskEndedAt = Date.now();\n", "")
+			.replace("    session.aoHibernateBackgroundIds?.delete(taskId);\n", "");
+		const level = native.slice(levelStart, levelEnd)
+			.replace(/\s*aoObserveHibernationLevel\(session, message.tasks\);/, "");
+		const path = join(temporaryDirectory(), "native-hibernate.js");
+		writeFileSync(path, `${settle}
+function update(session, message) { session.lastSessionState = message.state; }
+async function dispatch(session, message) { switch (message.subtype) { ${level} } }
+connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));`);
+		patchClaudeHibernationCheck(path);
+		const handlers = new Map();
+		const connection = { onRequest(method, _parser, handler) { handlers.set(method, handler); return connection; } };
+		const session = { liveBackgroundTasks: new Map(), lastSessionState: "idle" };
+		let now = 20000;
+		const api = new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", "Date", "asyncTasks", "aoObserveBackgroundTasks", "MAX_RESUMABLE_SUBAGENTS", `${readFileSync(path, "utf8")}\nreturn { dispatch, settleLiveBackgroundTask };`)(
+			connection, { sessions: { native: session } }, "goal", p => p, { invalidParams: () => new Error("invalid") }, { now: () => now }, { backgroundTasksChanged: async () => {} }, () => {}, 256,
+		);
+		const check = () => handlers.get("_ao/session/can_hibernate")({ params: { sessionId: "native" } }).canHibernate;
+		const reconcile = tasks => api.dispatch(session, { subtype: "background_tasks_changed", tasks });
+		for (const isSubagent of [false, true]) {
+			session.liveBackgroundTasks = new Map([["task", { isSubagent }]]);
+			await reconcile([{ task_id: "task" }]);
+			expect(check()).toBe(false);
+			await reconcile([]);
+			expect(check()).toBe(false);
+			const endedAt = session.aoTaskEndedAt;
+			now += 5000;
+			await reconcile([]);
+			expect(session.aoTaskEndedAt).toBe(endedAt);
+			now += 5000;
+			expect(check()).toBe(true);
+		}
+		session.liveBackgroundTasks = new Map([["foreground", { isSubagent: true }]]);
+		const endedAt = session.aoTaskEndedAt;
+		await reconcile([]);
+		expect(session.aoTaskEndedAt).toBe(endedAt);
+		expect(check()).toBe(true);
+		await reconcile([{ task_id: "level-only" }]);
+		expect(check()).toBe(false);
+		await reconcile([]);
+		expect(check()).toBe(false);
+		now += 10000;
+		expect(check()).toBe(true);
+		session.liveBackgroundTasks.set("edge", { isSubagent: false });
+		await reconcile([{ task_id: "edge" }]);
+		api.settleLiveBackgroundTask(session, "edge");
+		const edgeEndedAt = session.aoTaskEndedAt;
+		now += 5000;
+		await reconcile([]);
+		expect(session.aoTaskEndedAt).toBe(edgeEndedAt);
+		now += 5000;
+		expect(check()).toBe(true);
 	});
 });
 
@@ -210,12 +274,16 @@ describe("native compaction publication", () => {
 		expect(updates.every(value => value.update.sessionUpdate === "session_info_update")).toBe(true);
 	});
 
-	it.skipIf(!nativeAdapterAvailable)("bridges the actual 0.93 lifecycle without emitting duplicate tool calls", async () => {
+	for (const airClient of [false, true]) {
+	it.skipIf(!nativeAdapterAvailable)(`bridges the actual 0.93 lifecycle with airClient=${airClient} without duplicate tool calls`, async () => {
 		const { ContextCompactionLifecycle } = await import(pathToFileURL(join(nativeRuntimeRoot, "dist/context-compaction.js")).href);
+		const { ClientCapabilities } = await import(pathToFileURL(join(nativeRuntimeRoot, "dist/tool-calls/client-capabilities.js")).href);
+		const capabilities = airClient ? { _meta: { jetbrains: { air: { version: 1, capabilities: ["sessionFailure"] } } } } : {};
+		expect(ClientCapabilities.from(capabilities).air.client).toBe(airClient);
 		const path = join(temporaryDirectory(), "compaction.js");
 		writeFileSync(path, `function create(sendUpdate) {
 const compaction = new ContextCompactionLifecycle((notification) => sendUpdate(notification), {
-sessionId: "native", presentation: "tool_call"
+sessionId: "native", presentation: "tool_call", airClient: ${airClient}
 });
 return compaction;
 }`);
@@ -230,11 +298,14 @@ return compaction;
 		expect(updates.map(value => value.update.sessionUpdate)).toEqual(["session_info_update", "session_info_update", "session_info_update"]);
 		expect(updates.map(value => value.update._meta["ao/compaction"].status)).toEqual(["started", "completed", "completed"]);
 		expect(updates[2].update._meta["ao/compaction"]).toEqual({ status: "completed", tokensBefore: 900, tokensAfter: 300 });
+		if (airClient) expect(updates[2].update._meta.jetbrains.air.contextCompaction).toMatchObject({ preTokens: 900, postTokens: 300 });
 		await compact.reset();
 		await compact.start("two");
 		await compact.finish("two", "failed", { error: "provider refused" });
 		expect(updates.at(-1).update._meta["ao/compaction"]).toEqual({ status: "failed", error: { message: "provider refused" } });
+		expect(updates).toHaveLength(5);
 	});
+	}
 });
 
 describe("pinned 0.93 runtime integration", () => {
@@ -245,7 +316,9 @@ describe("pinned 0.93 runtime integration", () => {
 		writeFileSync(path, original);
 		for (const patch of [patchClaudeRetryDetails, patchClaudeBackgroundTasks, patchClaudeHibernationCheck, patchClaudeContextUsage, patchClaudeCompactionStatus]) {
 			patch(path);
+			const once = readFileSync(path, "utf8");
 			expect(patch(path)).toBe(false);
+			expect(readFileSync(path, "utf8")).toBe(once);
 		}
 		expect(() => execFileSync(process.execPath, ["--check", path], { windowsHide: true })).not.toThrow();
 		const patched = readFileSync(path, "utf8");
