@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -11,22 +12,248 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	archiveExtraction,
 	createWorkDirectory,
 	npmInvocation,
+	patchClaudeBackgroundTasks,
+	patchClaudeCompactionStatus,
+	patchClaudeContextUsage,
+	patchClaudeHibernationCheck,
 	patchClaudeRetryDetails,
 	pruneNodeDistribution,
 	runtimeSourceFiles,
 } from "./build-acp-runtime-helpers.mjs";
 
 const temporaryDirectories = [];
+const nativeRuntimeRoot = join(import.meta.dirname, "../resources/acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp");
+const nativeAdapterAvailable = existsSync(join(nativeRuntimeRoot, "dist/context-compaction.js"));
 
 afterEach(() => {
+	vi.useRealTimers();
 	for (const directory of temporaryDirectories.splice(0)) {
 		rmSync(directory, { recursive: true, force: true });
 	}
+});
+
+function backgroundHarness() {
+	const path = join(temporaryDirectory(), "tasks.js");
+	writeFileSync(path, `function dispatch(session, message) { switch(message.subtype ?? message.type) {
+		case "task_started": break; case "task_updated": break;
+		case "task_notification": break; case "background_tasks_changed": break;
+		case "user":
+		case "assistant": { break; }
+	} }
+	connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));`);
+	expect(patchClaudeBackgroundTasks(path)).toBe(true);
+	expect(patchClaudeBackgroundTasks(path)).toBe(false);
+	const handlers = new Map();
+	const connection = { onRequest(method, _parser, handler) { handlers.set(method, handler); return connection; } };
+	const session = {};
+	const dispatch = new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", `${readFileSync(path, "utf8")}\nreturn dispatch;`)(
+		connection, { sessions: { native: session } }, "goal", p => p,
+		{ invalidParams: (_data, message) => new Error(message), methodNotFound: message => new Error(message), internalError: (data, message) => Object.assign(new Error(message), { data }) },
+	);
+	const call = (method, params = {}) => handlers.get(`_ao/session/${method}`)({ params: { sessionId: "native", ...params } });
+	return { session, dispatch: message => dispatch(session, message), call };
+}
+
+describe("Claude 0.93 AO background extensions", () => {
+	it("uses the full background set, excludes foreground and ambient work, and rejects stale runs", () => {
+		const h = backgroundHarness();
+		expect(() => h.call("background_tasks")).toThrow("snapshot unavailable");
+		h.dispatch({ subtype: "task_started", task_id: "foreground", task_type: "local_bash" });
+		h.dispatch({ subtype: "background_tasks_changed", tasks: [
+			{ task_id: "shell", run_id: "new", task_type: "local_bash", description: "Build" },
+			{ task_id: "ambient", task_type: "local_agent", ambient: true },
+		] });
+		expect(h.call("background_tasks").tasks).toMatchObject([{ id: "shell", state: "running", kind: "shell", stoppable: true }]);
+		h.dispatch({ subtype: "task_notification", task_id: "shell", run_id: "old", status: "completed" });
+		expect(h.call("background_tasks").tasks[0].state).toBe("running");
+		h.dispatch({ subtype: "task_notification", task_id: "shell", run_id: "new", status: "completed" });
+		h.dispatch({ subtype: "task_notification", task_id: "shell", run_id: "new", status: "completed" });
+		expect(h.call("background_tasks").tasks).toMatchObject([{ id: "shell", state: "completed", stoppable: false }]);
+	});
+
+	it("only reads the output file Claude named and keeps the launching command", async () => {
+		const h = backgroundHarness();
+		const outputPath = join(temporaryDirectory(), "shell.output");
+		writeFileSync(outputPath, "first\nlast\n");
+		h.session.toolUseCache = { tool: { name: "Bash", input: { command: "npm test" } } };
+		h.dispatch({ type: "user", tool_use_result: { backgroundTaskId: "shell" }, message: { content: [
+			{ type: "tool_result", tool_use_id: "tool", content: `Output is being written to: ${outputPath}.` },
+		] } });
+		h.dispatch({ subtype: "background_tasks_changed", tasks: [{ task_id: "shell", task_type: "local_bash" }] });
+		expect(h.call("background_tasks").tasks[0].command).toBe("npm test");
+		expect(await h.call("background_task_output", { taskId: "shell", path: "ignored" })).toEqual({ output: "first\nlast\n", truncated: false });
+		await expect(h.call("background_task_output", { taskId: "unknown", path: outputPath })).rejects.toThrow("no output file");
+	});
+
+	it("acknowledges native stop acceptance without inventing task completion", async () => {
+		const h = backgroundHarness();
+		const stopTask = vi.fn().mockResolvedValue(undefined);
+		h.session.query = { stopTask };
+		h.dispatch({ subtype: "background_tasks_changed", tasks: [{ task_id: "shell", task_type: "local_bash" }] });
+		await expect(h.call("stop_background_task", { taskId: "unknown" })).rejects.toThrow("not running");
+		await expect(h.call("stop_background_task", { taskId: "shell" })).resolves.toEqual({});
+		expect(stopTask).toHaveBeenCalledWith("shell");
+		expect(h.call("background_tasks").tasks[0].state).toBe("running");
+	});
+
+	it("keeps an unacknowledged native stop retryable", async () => {
+		vi.useFakeTimers();
+		const h = backgroundHarness();
+		h.session.query = { stopTask: vi.fn().mockRejectedValue(new Error("not accepted")) };
+		h.dispatch({ subtype: "background_tasks_changed", tasks: [{ task_id: "shell", task_type: "local_bash" }] });
+		const response = expect(h.call("stop_background_task", { taskId: "shell" })).rejects.toMatchObject({ data: { retryable: true } });
+		await vi.advanceTimersByTimeAsync(1001);
+		await response;
+		expect(h.call("background_tasks").tasks[0].state).toBe("running");
+	});
+});
+
+describe("Claude 0.93 hibernation admission", () => {
+	it("preserves native settlement and waits for its notification followup", () => {
+		const path = join(temporaryDirectory(), "hibernate.js");
+		writeFileSync(path, `function settleLiveBackgroundTask(session, taskId) {
+    const task = session.liveBackgroundTasks.get(taskId);
+    if (!task) return;
+    session.liveBackgroundTasks.delete(taskId);
+    session.settled = taskId;
+}
+function update(session, message) { session.lastSessionState = message.state; }
+connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));`);
+		expect(patchClaudeHibernationCheck(path)).toBe(true);
+		expect(patchClaudeHibernationCheck(path)).toBe(false);
+		const handlers = new Map();
+		const connection = { onRequest(method, _parser, handler) { handlers.set(method, handler); return connection; } };
+		const session = { liveBackgroundTasks: new Map([["shell", {}]]), lastSessionState: "idle" };
+		let now = 20000;
+		const settle = new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", "Date", `${readFileSync(path, "utf8")}\nreturn settleLiveBackgroundTask;`)(
+			connection, { sessions: { native: session } }, "goal", p => p, { invalidParams: () => new Error("invalid") }, { now: () => now },
+		);
+		const check = () => handlers.get("_ao/session/can_hibernate")({ params: { sessionId: "native" } }).canHibernate;
+		expect(check()).toBe(false);
+		settle(session, "shell");
+		expect(session.settled).toBe("shell");
+		expect(check()).toBe(false);
+		now += 10000;
+		expect(check()).toBe(true);
+		session.lastSessionState = "running";
+		expect(check()).toBe(false);
+	});
+});
+
+function contextHarness() {
+	const path = join(temporaryDirectory(), "context.js");
+	writeFileSync(path, `function result(session, sendUpdate) {
+                            let lastAssistantUsage = {};
+                            let lastAssistantTotalUsage = 12;
+                            const params = { sessionId: "native" };
+                            const attachUsageModel = update => ({ ...update, _meta: { "_claude/model": "model" } });
+                            // Send usage_update notification
+                            sendUpdate({ update: attachUsageModel({ used: lastAssistantTotalUsage }) });
+                            // A model cycle that Claude Code started on its own ends at its result.
+                            return () => { lastAssistantUsage = {}; };
+}`);
+	expect(patchClaudeContextUsage(path)).toBe(true);
+	expect(patchClaudeContextUsage(path)).toBe(false);
+	const result = new Function(`${readFileSync(path, "utf8")}\nreturn result;`)();
+	return result;
+}
+
+describe("retained context snapshot", () => {
+	it("leaves the result immediate and publishes the later SDK snapshot", async () => {
+		let resolve;
+		const usage = new Promise(done => { resolve = done; });
+		const session = { models: { currentModelId: "model" }, query: { getContextUsage: () => usage } };
+		const updates = [];
+		contextHarness().call({ logger: { error: vi.fn() } }, session, value => updates.push(value));
+		expect(updates).toHaveLength(1);
+		resolve({ totalTokens: 22, rawMaxTokens: 1000 });
+		await vi.waitFor(() => expect(updates).toHaveLength(2));
+		expect(updates[1].update).toMatchObject({ sessionUpdate: "usage_update", used: 22, size: 1000, _meta: { "_claude/model": "model" } });
+		expect(session.contextUsedTokens).toBe(22);
+	});
+
+	it("discards a late snapshot after another assistant message", async () => {
+		let resolve;
+		const usage = new Promise(done => { resolve = done; });
+		const session = { models: { currentModelId: "model" }, query: { getContextUsage: () => usage } };
+		const updates = [];
+		const advance = contextHarness().call({ logger: { error: vi.fn() } }, session, value => updates.push(value));
+		advance();
+		resolve({ totalTokens: 22, rawMaxTokens: 1000 });
+		await new Promise(done => setImmediate(done));
+		expect(updates).toHaveLength(1);
+	});
+});
+
+describe("native compaction publication", () => {
+	it("maps the native compaction wire contract without forwarding duplicate tool calls", async () => {
+		const path = join(temporaryDirectory(), "compaction-wire.js");
+		writeFileSync(path, `const compaction = new ContextCompactionLifecycle((notification) => sendUpdate(notification), {});`);
+		patchClaudeCompactionStatus(path);
+		const updates = [];
+		let notify;
+		new Function("ContextCompactionLifecycle", "sendUpdate", readFileSync(path, "utf8"))(
+			class { constructor(publish) { notify = publish; } }, notification => updates.push(notification),
+		);
+		await notify({ sessionId: "native", update: { sessionUpdate: "tool_call", status: "in_progress" } });
+		await notify({ sessionId: "native", update: { sessionUpdate: "tool_call_update", rawOutput: { preTokens: 900, postTokens: 300 } } });
+		await notify({ sessionId: "native", update: { sessionUpdate: "compaction_update", status: "failed", error: "refused" } });
+		expect(updates.map(value => value.update._meta["ao/compaction"])).toEqual([
+			{ status: "started" }, { status: "completed", tokensBefore: 900, tokensAfter: 300 }, { status: "failed", error: { message: "refused" } },
+		]);
+		expect(updates.every(value => value.update.sessionUpdate === "session_info_update")).toBe(true);
+	});
+
+	it.skipIf(!nativeAdapterAvailable)("bridges the actual 0.93 lifecycle without emitting duplicate tool calls", async () => {
+		const { ContextCompactionLifecycle } = await import(pathToFileURL(join(nativeRuntimeRoot, "dist/context-compaction.js")).href);
+		const path = join(temporaryDirectory(), "compaction.js");
+		writeFileSync(path, `function create(sendUpdate) {
+const compaction = new ContextCompactionLifecycle((notification) => sendUpdate(notification), {
+sessionId: "native", presentation: "tool_call"
+});
+return compaction;
+}`);
+		expect(patchClaudeCompactionStatus(path)).toBe(true);
+		expect(patchClaudeCompactionStatus(path)).toBe(false);
+		const create = new Function("ContextCompactionLifecycle", `${readFileSync(path, "utf8")}\nreturn create;`)(ContextCompactionLifecycle);
+		const updates = [];
+		const compact = create(async notification => { updates.push(notification); });
+		await compact.start("one");
+		await compact.finish("one", "completed");
+		await compact.finish("one", "completed", { preTokens: 900, postTokens: 300 }, true);
+		expect(updates.map(value => value.update.sessionUpdate)).toEqual(["session_info_update", "session_info_update", "session_info_update"]);
+		expect(updates.map(value => value.update._meta["ao/compaction"].status)).toEqual(["started", "completed", "completed"]);
+		expect(updates[2].update._meta["ao/compaction"]).toEqual({ status: "completed", tokensBefore: 900, tokensAfter: 300 });
+		await compact.reset();
+		await compact.start("two");
+		await compact.finish("two", "failed", { error: "provider refused" });
+		expect(updates.at(-1).update._meta["ao/compaction"]).toEqual({ status: "failed", error: { message: "provider refused" } });
+	});
+});
+
+describe("pinned 0.93 runtime integration", () => {
+	it.skipIf(!nativeAdapterAvailable)("applies only AO extensions to the actual adapter and leaves valid JavaScript", () => {
+		expect(JSON.parse(readFileSync(join(nativeRuntimeRoot, "package.json"), "utf8")).version).toBe("0.93.0");
+		const path = join(temporaryDirectory(), "acp-agent.mjs");
+		const original = readFileSync(join(nativeRuntimeRoot, "dist/acp-agent.js"), "utf8");
+		writeFileSync(path, original);
+		for (const patch of [patchClaudeRetryDetails, patchClaudeBackgroundTasks, patchClaudeHibernationCheck, patchClaudeContextUsage, patchClaudeCompactionStatus]) {
+			patch(path);
+			expect(patch(path)).toBe(false);
+		}
+		expect(() => execFileSync(process.execPath, ["--check", path], { windowsHide: true })).not.toThrow();
+		const patched = readFileSync(path, "utf8");
+		expect(patched).toContain("const isAutonomousResult = startedByClaudeCode && !answersPendingPrompt(message);");
+		expect(patched).toContain("dropping ${session.owedTrailingIdles} unpaid trailing-idle debt");
+		expect(patched).toContain("function isSteeredSettleReady(turn)");
+		expect(patched).toContain("refreshContextWindowInBackground(sessionId, session)");
+	});
 });
 
 describe("createWorkDirectory", () => {
@@ -123,7 +350,7 @@ describe("patchClaudeRetryDetails", () => {
 });
 
 describe("pruneNodeDistribution", () => {
-	it("removes Unix package-manager links before deleting their targets", () => {
+	it.skipIf(process.platform === "win32")("removes Unix package-manager links before deleting their targets", () => {
 		const nodeRoot = temporaryDirectory();
 		const bin = join(nodeRoot, "bin");
 		const npmBin = join(nodeRoot, "lib", "node_modules", "npm", "bin");
