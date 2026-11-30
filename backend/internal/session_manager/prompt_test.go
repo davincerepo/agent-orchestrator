@@ -50,7 +50,10 @@ func TestBuildSystemPrompt_WorkerIncludesRulesAndOrchestrator(t *testing.T) {
 		"For a workspace project whose recorded session branch",
 		"`<session-branch>-<topic>`",
 		"Keep the full collision suffix",
-		"ao session claim-pr <full-pr-url>",
+		"Right after every `gh pr create` (or other PR/MR creation), run `ao session claim-pr \"$AO_SESSION_ID\" <pr-url> --no-takeover` unless the PR already shows on this session.",
+		"If the claim is refused because another session owns the PR, report it instead of retrying without the flag.",
+		"Branch attribution runs on a poll and can lag, so do not rely on it.",
+		"`ao session claim-pr \"$AO_SESSION_ID\" <full-pr-url> --no-takeover`",
 		"## Docker Containers Started By This Session",
 		"## Worktree Git Isolation",
 		"provider's verified full head commit SHA",
@@ -106,6 +109,8 @@ func TestBuildSystemPrompt_OrchestratorRequiresConfirmationAndAOOnlyDelegation(t
 		"You may coordinate multiple workers, but workers only",
 		"ao session claim-pr <worker-session-id> <pr-ref>",
 		"must pass the target worker session explicitly",
+		"ao session interrupt <session-id>",
+		"ao session kill <session-id>",
 		"Add `--model <id>` when the human or task explicitly requests a specific model",
 		"Never drop an explicitly requested `--model` or substitute another model automatically",
 		"ask the human to choose an alternative",
@@ -393,7 +398,7 @@ func TestBuildSystemPrompt_WorkerNativeReviewFollowsProjectPolicy(t *testing.T) 
 	}
 
 	on := build(true, true)
-	for _, want := range append(common, "This project asks workers to request it", "run `ao review trigger` again for the new head", "findings arrive in this session as PR review comments", "check `ao review ls` for the verdict before reporting the work done", "`ao review trigger --pr <url>`", "If it shows the run failed or was cancelled") {
+	for _, want := range append(common, "This project asks workers to request it", "run `ao review trigger` again for the new head", "findings arrive in this session as PR review comments", "one \"AO review done\" message with the verdict", "`ao review trigger --pr <url>`", "sends the requesting session") {
 		if !strings.Contains(on, want) {
 			t.Fatalf("opted-in worker prompt missing %q:\n%s", want, on)
 		}
@@ -432,5 +437,38 @@ func TestBuildTaskPrompt_StackedTaskNamesItsBase(t *testing.T) {
 	// A promptless worker waits for its instructions; there is nothing to add to.
 	if got := buildTaskPrompt(taskPromptConfig{Role: sessionPromptRoleWorker, BaseBranch: "feat/parent"}); got != "" {
 		t.Fatalf("empty prompt = %q", got)
+	}
+}
+
+func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
+	worker := buildSystemPromptText(systemPromptConfig{
+		Role:                  sessionPromptRoleWorker,
+		Project:               promptProject{ID: "mer", Name: "Mercury"},
+		OrchestratorSessionID: "mer-orchestrator",
+	})
+	for _, want := range []string{
+		"## Background Work and Monitoring",
+		"You may watch CI or a long job with a Monitor",
+		"Never end a turn promising future work",
+		"When CI passes and your task is complete, always send your final report (`ao report --done`)",
+		"If CI fails, fix it and push again instead.",
+		"when the orchestrator asks, and on your own after your final report",
+	} {
+		if !strings.Contains(worker, want) {
+			t.Fatalf("worker prompt missing %q", want)
+		}
+	}
+	orchestrator := buildSystemPromptText(systemPromptConfig{
+		Role:    sessionPromptRoleOrchestrator,
+		Project: promptProject{ID: "mer", Name: "Mercury"},
+	})
+	for _, want := range []string{
+		"Never end a turn promising to check on something later",
+		"ask it with `ao send` to stop its monitors and background tasks",
+		"a report is not a reason to `ao session kill` it",
+	} {
+		if !strings.Contains(orchestrator, want) {
+			t.Fatalf("orchestrator prompt missing %q", want)
+		}
 	}
 }

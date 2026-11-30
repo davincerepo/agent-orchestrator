@@ -49,6 +49,9 @@ type CodexCapacityObservation struct {
 	// AutoResumeResetsAt retains a safe rolling deadline before display
 	// normalization discards quota-kind and completeness information.
 	AutoResumeResetsAt *time.Time `json:"-"`
+	// DroppedBucket is set when a reported bucket failed normalization or
+	// disagreed with the overall bucket that has the same limit id.
+	DroppedBucket bool `json:"-"`
 }
 
 // CodexWindowHelloEvidence is request evidence, never a cached admission fact.

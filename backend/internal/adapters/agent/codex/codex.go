@@ -49,6 +49,9 @@ func New() *Plugin {
 // launch. See ports.SubmitActivitySignaler.
 func (p *Plugin) EmitsSubmitActivity() bool { return true }
 
+// InterruptKey uses Ctrl+C to cancel work without closing Codex.
+func (*Plugin) InterruptKey() string { return "\x03" }
+
 // EmitsSemanticMessageAcceptance reports that the Codex prompt hook includes
 // the accepted prompt, allowing AO delivery ids to be correlated semantically.
 func (p *Plugin) EmitsSemanticMessageAcceptance() bool { return true }
@@ -138,6 +141,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	appendReasoningEffortFlag(&providerArgs, cfg.Config.Effort)
 	launch := triStateLaunch(cfg.Config)
 	appendFastTierFlag(&providerArgs, launch)
+	if err := appendEndpointFlags(&providerArgs, cfg.Env, cfg.DataDir); err != nil {
+		return nil, err
+	}
 	return agentruntime.BuildLaunchCommand(agentruntime.LaunchConfig{
 		Harness:          agentruntime.HarnessCodex,
 		Binary:           binary,
@@ -179,6 +185,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	appendReasoningEffortFlag(&providerArgs, cfg.Config.Effort)
 	launch := triStateLaunch(cfg.Config)
 	appendFastTierFlag(&providerArgs, launch)
+	if err := appendEndpointFlags(&providerArgs, cfg.Env, cfg.DataDir); err != nil {
+		return nil, false, err
+	}
 	return agentruntime.BuildRestoreCommand(agentruntime.RestoreConfig{
 		Harness:          agentruntime.HarnessCodex,
 		Binary:           binary,

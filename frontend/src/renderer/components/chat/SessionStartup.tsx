@@ -17,20 +17,25 @@ export function SessionStartup({
 	failed,
 	steps,
 	error,
+	errorDetail,
 	agentName,
 	onRetry,
 	retrying,
 	retryError,
+	retryLabel,
 }: {
 	failed: boolean;
 	steps: readonly SessionProvisionStep[];
 	error?: string;
+	/** What the failed step printed (git's output for a failed checkout), shown as is under the error. */
+	errorDetail?: string;
 	agentName: string;
 	branch?: string;
 	namingBranch?: boolean;
 	onRetry?: () => void;
 	retrying?: boolean;
 	retryError?: string;
+	retryLabel?: string;
 }) {
 	const { t } = useTranslation();
 	// A start that has just begun reveals its steps one by one; reopening a session
@@ -83,16 +88,36 @@ export function SessionStartup({
 			{failed ? (
 				<div className="mt-1 flex flex-col items-start gap-2 pl-5">
 					{error ? <p className="text-xs leading-snug text-muted-foreground">{error}</p> : null}
+					{errorDetail ? <StartupErrorDetail detail={errorDetail} /> : null}
 					<p className="text-xs leading-snug text-muted-foreground">{t("chat.startup.saved")}</p>
 					{onRetry ? (
 						<Button type="button" size="sm" variant="secondary" onClick={onRetry} disabled={retrying}>
-							{retrying ? t("chat.startup.retrying") : t("chat.startup.retry")}
+							{retrying ? t("chat.startup.retrying") : retryLabel ?? t("chat.startup.retry")}
 						</Button>
 					) : null}
 					{retryError ? <p role="alert" className="text-xs leading-snug text-destructive">{retryError}</p> : null}
 				</div>
 			) : null}
 		</section>
+	);
+}
+
+/**
+ * A failed start's output as printed (git's error and each repository's state
+ * for a failed checkout), which the error above it names: scrollable and
+ * selectable so it can be read and copied.
+ */
+export function StartupErrorDetail({ detail, className }: { detail: string; className?: string }) {
+	return (
+		<pre
+			className={cn(
+				"max-h-48 w-full overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 text-left font-mono text-xs text-muted-foreground select-text",
+				className,
+			)}
+			data-testid="session-startup-detail"
+		>
+			{detail}
+		</pre>
 	);
 }
 

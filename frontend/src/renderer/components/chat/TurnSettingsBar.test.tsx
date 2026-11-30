@@ -3,15 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatConfigOption, TurnSettings } from "../../types/conversation";
 import type { PickerSource } from "./AgentSwitchPicker";
-import { ComposerModeItems, hasProviderPermissionMode, TurnSettingsBar } from "./TurnSettingsBar";
 import { OptionMenu, OptionMenuContent, OptionMenuTrigger } from "../ui/option-menu";
+import { ComposerModeItems, hasProviderPermissionMode, TurnSettingsBar } from "./TurnSettingsBar";
 
 // The agent picker is tested on its own; here only what it is given matters.
-const agentPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined }));
+const agentPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined, autoCompact: undefined as { kind: string } | undefined }));
 vi.mock("./AgentSwitchPicker", async (original) => ({
 	...await original<typeof import("./AgentSwitchPicker")>(),
-	AgentModelPicker: ({ current }: { current: PickerSource }) => {
+	AgentModelPicker: ({ current, autoCompact }: { current: PickerSource; autoCompact?: { kind: string } }) => {
 		agentPicker.current = current;
+		agentPicker.autoCompact = autoCompact;
 		return null;
 	},
 }));
@@ -1170,6 +1171,88 @@ describe("remember project permissions", () => {
 		expect(screen.getByRole("switch", { name: "Remember for this project" })).toBeChecked();
 	});
 
+	// Regression: for an ACP session where the AO tier is auto/bypass-permissions but the
+	// provider's current ACP choice maps to accept-edits (many-to-one echo), "Remember for
+	// this project" must save the effective AO tier, not the catalog label.
+	it.each([
+		{ approvalMode: "auto" as const, label: "auto" },
+		{ approvalMode: "bypass-permissions" as const, label: "bypass-permissions" },
+	])("remembers the effective AO tier ($label) rather than the echoed accept-edits choice", async ({ approvalMode }) => {
+		const user = userEvent.setup();
+		const remember = vi.fn();
+		const modeOption: ChatConfigOption = {
+			id: "mode", name: "Permission mode", category: "mode", type: "select",
+			currentValue: "accept",
+			choices: [
+				{ value: "ask", name: "Ask", permissionMode: "default" },
+				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
+				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
+			],
+		};
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }}
+			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
+		expect(remember).toHaveBeenCalledWith(approvalMode);
+	});
+
+	it("shows Remember checked when the saved mode matches the effective AO tier for an echoed accept-edits choice", async () => {
+		const user = userEvent.setup();
+		const modeOption: ChatConfigOption = {
+			id: "mode", name: "Permission mode", category: "mode", type: "select",
+			currentValue: "accept",
+			choices: [
+				{ value: "ask", name: "Ask", permissionMode: "default" },
+				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
+				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
+			],
+		};
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "auto" }}
+			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={vi.fn()}
+			rememberedPermissionMode="auto" />);
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		expect(screen.getByRole("switch", { name: "Remember for this project" })).toBeChecked();
+	});
+
+	it("saves accept-edits when the user explicitly selects it in an ACP session", async () => {
+		const user = userEvent.setup();
+		const remember = vi.fn();
+		// settings.approvalMode is accept-edits: an explicit selection, not a passive echo.
+		const modeOption: ChatConfigOption = {
+			id: "mode", name: "Permission mode", category: "mode", type: "select",
+			currentValue: "accept",
+			choices: [
+				{ value: "ask", name: "Ask", permissionMode: "default" },
+				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
+				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
+			],
+		};
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "accept-edits" }}
+			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
+		expect(remember).toHaveBeenCalledWith("accept-edits");
+	});
+
+	it("saves the provider's accept-edits choice for non-agy harnesses", async () => {
+		const user = userEvent.setup();
+		const remember = vi.fn();
+		const modeOption: ChatConfigOption = {
+			id: "mode", name: "Permission mode", category: "mode", type: "select",
+			currentValue: "accept",
+			choices: [
+				{ value: "ask", name: "Ask", permissionMode: "default" },
+				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
+				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
+			],
+		};
+		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{ approvalMode: "auto" }}
+			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
+		await user.click(screen.getByRole("button", { name: "Permission mode" }));
+		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
+		expect(remember).toHaveBeenCalledWith("accept-edits");
+	});
+
 });
 
 describe("native model selection", () => {
@@ -1183,6 +1266,7 @@ describe("native model selection", () => {
 		{ serviceTier: "priority", fastMode: undefined, on: true },
 		{ serviceTier: "default", fastMode: true, on: false },
 		{ serviceTier: undefined, fastMode: true, on: true },
+		{ serviceTier: undefined, fastMode: undefined, on: false },
 	] as const)("reflects Codex Fast from the service tier: %j", ({ on, ...speed }) => {
 		const onChange = vi.fn();
 		const settings: TurnSettings = { model: "sol", ...speed };
@@ -1193,7 +1277,7 @@ describe("native model selection", () => {
 		expect(onChange).toHaveBeenCalledWith({ ...settings, serviceTier: on ? "default" : "priority", fastMode: undefined });
 	});
 
-	it("carries Codex Fast only to supported models and applies a favorite's speed", () => {
+	it("carries Codex Fast only to supported models", () => {
 		const onChange = vi.fn();
 		render(<TurnSettingsBar harness="codex" models={fastModels}
 			settings={{ model: "sol", serviceTier: "priority" }} onChange={onChange}
@@ -1202,20 +1286,6 @@ describe("native model selection", () => {
 		expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ model: "other", serviceTier: "priority" }));
 		act(() => agentPicker.current?.onPickModel?.("plain"));
 		expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ model: "plain", serviceTier: "default", fastMode: undefined }));
-		for (const fast of [false, true]) {
-			act(() => agentPicker.current?.onPickSetup?.({ harness: "codex", row: "sol", model: "sol", label: "Sol", fast }));
-			expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ model: "sol", serviceTier: fast ? "priority" : "default", fastMode: undefined }));
-		}
-	});
-
-	it("shows and disables configured Codex Fast in the composer add menu", async () => {
-		const onChange = vi.fn();
-		render(<OptionMenu defaultOpen><OptionMenuTrigger>Options</OptionMenuTrigger><OptionMenuContent>
-			<ComposerModeItems harness="codex" configOptions={[]} models={fastModels}
-				settings={{ model: "sol", serviceTier: "priority" }} onChange={onChange} />
-		</OptionMenuContent></OptionMenu>);
-		await userEvent.click(screen.getByRole("menuitem", { name: /Fast mode\s*Turn fast mode off/ }));
-		expect(onChange).toHaveBeenCalledWith({ model: "sol", serviceTier: "default", fastMode: undefined });
 	});
 
 	it("keeps Claude model choices while allowing effort reset", async () => {
@@ -1852,6 +1922,46 @@ describe("agent picker effort names", () => {
 		expect(shown).toBe("Extra high");
 	});
 
+	it("offers Claude Code's Ultracode as a mode, not an effort level", () => {
+		agentPicker.current = undefined;
+		const onChangeConfigOption = vi.fn();
+		const ultracode = { on: false, onChange: vi.fn() };
+		const choices = ["high", "xhigh", "max"].map((value) => ({ value, name: "" }));
+		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{}}
+			configOptions={[options(choices)[0], { ...options(choices)[1], currentValue: "high" }]}
+			onChangeConfigOption={onChangeConfigOption} agentSwitch={{ projectId: "p", onPendingChange: vi.fn(), ultracode }} />);
+		const source = agentPicker.current!;
+		expect(source.efforts.map((effort) => effort.value)).toEqual(["high", "xhigh", "max"]);
+		expect(source.ultracode).toBe(false);
+		// It works at any level: turning it on leaves the effort alone, and so does a level its own.
+		act(() => source.onToggleUltracode?.(true));
+		expect(ultracode.onChange).toHaveBeenLastCalledWith(true);
+		expect(onChangeConfigOption).not.toHaveBeenCalled();
+		act(() => source.onPickEffort?.("max"));
+		expect(ultracode.onChange).toHaveBeenCalledTimes(1);
+		expect(onChangeConfigOption).toHaveBeenLastCalledWith("effort", { value: "max" });
+	});
+
+	it("offers Ultracode on a model without Extra high", () => {
+		agentPicker.current = undefined;
+		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{}} configOptions={options([{ value: "high", name: "High" }])}
+			onChangeConfigOption={vi.fn()} agentSwitch={{ projectId: "p", onPendingChange: vi.fn(), ultracode: { on: false, onChange: vi.fn() } }} />);
+		expect(agentPicker.current!.ultracode).toBe(false);
+	});
+
+	it("offers Ultracode and auto-compact when Orchestrator lists Claude Code's models", () => {
+		agentPicker.current = undefined;
+		const ultracode = { on: true, onChange: vi.fn() };
+		render(<TurnSettingsBar harness="claude-code" settings={{ model: "opus" }} onChange={vi.fn()}
+			models={[{ id: "opus", displayName: "Opus", default: true, efforts: ["high"] }]}
+			agentSwitch={{ projectId: "p", onPendingChange: vi.fn(), ultracode, autoCompact: { onChange: vi.fn() } }} />);
+		const source = agentPicker.current!;
+		expect(source.ultracode).toBe(true);
+		act(() => source.onToggleUltracode?.(false));
+		expect(ultracode.onChange).toHaveBeenLastCalledWith(false);
+		expect(agentPicker.autoCompact?.kind).toBe("window");
+	});
+
 	it("keeps the names a provider gives its levels", () => {
 		const { rows, shown } = efforts([{ value: "default", name: "Default" }, { value: "high", name: "High" }, { value: "xhigh", name: "Xhigh" }]);
 		expect(rows.map((effort) => effort.label)).toEqual(["High", "Xhigh"]);
@@ -2067,5 +2177,27 @@ describe("permissions for the agent picked for the next message", () => {
 		await user.click(screen.getByRole("button", { name: note }));
 		await user.click(screen.getByRole("menuitemradio", { name: /Use agent permissions/ }));
 		expect(onPendingChange).toHaveBeenCalledWith({ harness: "kimi", approvalMode: "default" });
+	});
+});
+
+describe("composer add menu", () => {
+	it("leaves Fast mode to the agent picker and keeps the other switches", async () => {
+		const onChangeConfigOption = vi.fn();
+		render(
+			<OptionMenu open>
+				<OptionMenuTrigger>Add</OptionMenuTrigger>
+				<OptionMenuContent>
+					<ComposerModeItems
+						configOptions={[...OPTIONS, { id: "web", name: "Web search", type: "boolean", currentBoolean: false, choices: [] }]}
+						settings={{ model: "opus", fastMode: true }}
+						onChange={vi.fn()}
+						onChangeConfigOption={onChangeConfigOption}
+					/>
+				</OptionMenuContent>
+			</OptionMenu>,
+		);
+		const rows = screen.getAllByRole("menuitem").map((row) => row.textContent);
+		expect(rows).toEqual(["Plan modeTurn plan mode on", "Web searchTurn web search on"]);
+		expect(screen.queryByText("Fast mode")).not.toBeInTheDocument();
 	});
 });

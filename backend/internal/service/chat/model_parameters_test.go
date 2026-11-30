@@ -80,10 +80,11 @@ func TestFleetInitialTurnAndResumeParameters(t *testing.T) {
 	resumedConv.providerConversationID = providerID
 	svc = chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Drivers: fakeRegistry{driver: fakeDriver{conv: resumedConv, resumeCfg: &resumed}}, Log: slog.New(slog.DiscardHandler), NewID: func() string { return fmt.Sprintf("params-%d", sequence.Add(1)) }})
 	cfg.ProviderConversationID = providerID
+	cfg.Model = "plain-model"
 	if _, err := svc.Start(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if resumed.Effort != "low" || resumed.ServiceTier != "default" {
+	if resumed.Model != "fast-model" || resumed.Effort != "low" || resumed.ServiceTier != "default" {
 		t.Fatalf("resume replaced durable choices: %+v", resumed)
 	}
 }

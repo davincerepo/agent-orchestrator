@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -46,7 +47,8 @@ func executeWithDeps(deps Deps, args []string) error {
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)
 	err := cmd.Execute()
-	if err != nil && ExitCode(err) == 2 {
+	var ue usageError
+	if err != nil && errors.As(err, &ue) {
 		(&commandContext{deps: deps}).emitCLIUsageError(context.Background(), args, err)
 	}
 	return err
@@ -66,7 +68,8 @@ func (e usageError) Unwrap() error { return e.err }
 const exitDataDirLocked = 75
 
 // ExitCode maps a CLI error to a process exit code: 2 for usage errors, 75 when
-// another AO process owns the data dir, 1 for any other failure, 0 for success.
+// another AO process owns the data dir, the task outcome's code for `ao task`,
+// 1 for any other failure, 0 for success.
 func ExitCode(err error) int {
 	if err == nil {
 		return 0
@@ -74,6 +77,10 @@ func ExitCode(err error) int {
 	var ue usageError
 	if errors.As(err, &ue) {
 		return 2
+	}
+	var te taskExitError
+	if errors.As(err, &te) {
+		return te.code
 	}
 	if errors.Is(err, datadirlock.ErrLocked) {
 		return exitDataDirLocked
@@ -91,6 +98,7 @@ type Deps struct {
 	HTTPClient            *http.Client
 	Executable            func() (string, error)
 	StartProcess          func(processStartConfig) error
+	StartDetached         func(processStartConfig) (startedProcess, error)
 	ProcessAlive          func(pid int) bool
 	LookPath              func(file string) (string, error)
 	ResolveAgentBinary    func(context.Context, string) (string, error)
@@ -104,8 +112,17 @@ type Deps struct {
 	// DoctorGitLabRESTBase lets tests point the doctor GitLab token probe at
 	// httptest without mutating package-global state.
 	DoctorGitLabRESTBase string
-	Now                  func() time.Time
-	Sleep                func(time.Duration)
+	// OpenAIRESTBase lets tests point the Codex API key check at httptest.
+	OpenAIRESTBase string
+	Now            func() time.Time
+	Sleep          func(time.Duration)
+	// PIDMayBeHidden reports whether a failed ProcessAlive check may only mean
+	// the daemon's PID is hidden from this process, as in a separate Linux PID
+	// namespace, rather than dead. Only then is the run-file's loopback port
+	// trusted to vouch for the daemon (probeOwnedDaemon). Left nil, the root
+	// command uses the platform default (Linux only); to disable the fallback,
+	// supply a func that returns false.
+	PIDMayBeHidden func() bool
 }
 
 // DefaultDeps returns production dependencies.
@@ -117,7 +134,9 @@ func DefaultDeps() Deps {
 		HTTPClient:            &http.Client{Timeout: 2 * time.Second},
 		Executable:            os.Executable,
 		StartProcess:          startProcess,
+		StartDetached:         startDetachedProcess,
 		ProcessAlive:          processalive.Alive,
+		PIDMayBeHidden:        pidMayBeHidden,
 		LookPath:              exec.LookPath,
 		CommandOutput:         commandOutput,
 		CommandOutputInDir:    commandOutputInDir,
@@ -125,6 +144,7 @@ func DefaultDeps() Deps {
 		ReadSecret:            readSecret,
 		DoctorGitHubRESTBase:  defaultDoctorGitHubRESTBase,
 		DoctorGitLabRESTBase:  defaultDoctorGitLabRESTBase,
+		OpenAIRESTBase:        defaultOpenAIRESTBase,
 		Now:                   time.Now,
 		Sleep:                 time.Sleep,
 
@@ -136,6 +156,11 @@ func DefaultDeps() Deps {
 		},
 	}
 }
+
+// pidMayBeHidden is true only where a PID namespace can hide a live daemon
+// from the CLI. On macOS and Windows a PID that fails the liveness check is
+// dead, so a loopback claim must not override it.
+func pidMayBeHidden() bool { return runtime.GOOS == "linux" }
 
 func commandOutput(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return aoprocess.CommandContext(ctx, name, args...).CombinedOutput()
@@ -167,8 +192,14 @@ func (d Deps) withDefaults() Deps {
 	if d.StartProcess == nil {
 		d.StartProcess = def.StartProcess
 	}
+	if d.StartDetached == nil {
+		d.StartDetached = def.StartDetached
+	}
 	if d.ProcessAlive == nil {
 		d.ProcessAlive = def.ProcessAlive
+	}
+	if d.PIDMayBeHidden == nil {
+		d.PIDMayBeHidden = def.PIDMayBeHidden
 	}
 	if d.LookPath == nil {
 		if d.ResolveAgentBinary == nil {
@@ -193,6 +224,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.DoctorGitLabRESTBase == "" {
 		d.DoctorGitLabRESTBase = def.DoctorGitLabRESTBase
+	}
+	if d.OpenAIRESTBase == "" {
+		d.OpenAIRESTBase = def.OpenAIRESTBase
 	}
 	if d.Now == nil {
 		d.Now = def.Now
@@ -239,6 +273,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newStartCommand(ctx))
 	root.AddCommand(newStopCommand(ctx))
 	root.AddCommand(newStatusCommand(ctx))
+	root.AddCommand(newServeCommand(ctx))
+	root.AddCommand(newServiceCommand(ctx))
+	root.AddCommand(newSetupCommand(ctx))
 	root.AddCommand(newRemoteHostCommand(ctx))
 	root.AddCommand(newDoctorCommand(ctx))
 	root.AddCommand(newTriageCommand(ctx))
@@ -246,6 +283,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newAccountCommand(ctx))
 	root.AddCommand(newSpawnCommand(ctx))
 	root.AddCommand(newSendCommand(ctx))
+	root.AddCommand(newTaskCommand(ctx))
 	root.AddCommand(newReportCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))
@@ -254,6 +292,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newMCPCommand(ctx))
 	root.AddCommand(newBrowserCommand(ctx))
 	root.AddCommand(newBrowserHostCommand())
+	root.AddCommand(newDeviceCommand(ctx))
 	root.AddCommand(newHooksCommand(ctx))
 	root.AddCommand(newAgentProcessCommand(ctx))
 	root.AddCommand(newChatHostCommand())
@@ -280,6 +319,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 
 type commandContext struct {
 	deps Deps
+	// browserResultObserver, when set, receives each successful browser
+	// command's structured result; `ao browser batch` uses it to judge steps.
+	browserResultObserver func(action string, result map[string]any)
 }
 
 func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
@@ -288,11 +330,11 @@ func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
 		return false
 	}
 	switch commandPath {
-	// "ao daemon"/"ao start" are supervisor-driven bootstrapping, and
+	// "ao daemon"/"ao start"/"ao serve" are supervisor-driven bootstrapping, and
 	// "ao completion"/"ao help" are shell setup and self-documentation.
 	// "ao pty-host", "ao browser-host", "ao agent-process", and "ao mcp" are internal runtime
 	// processes. None reflect user activity.
-	case "ao triage", "ao daemon", "ao start", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao codex-login", "ao claude-login", "ao agent-process", "ao agent-process supervise", "ao mcp":
+	case "ao triage", "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao codex-login", "ao claude-login", "ao agent-process", "ao agent-process supervise", "ao mcp":
 		return false
 	default:
 		return true

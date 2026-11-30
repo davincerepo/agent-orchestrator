@@ -25,3 +25,6 @@ frontend/src/renderer/routeTree.gen.ts text eol=lf
 *.py text eol=lf
 .gitattributes text eol=lf
 .editorconfig text eol=lf
+# Embedded into the Go binary and run by sh as a git hook: a CRLF checkout
+# would break every hook in session worktrees.
+backend/internal/attribution/hook.sh text eol=lf

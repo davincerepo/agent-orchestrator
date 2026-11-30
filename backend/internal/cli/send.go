@@ -107,12 +107,9 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	// from sanitized issue refs; keep the URL well-formed regardless.
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
-		return c.postJSON(ctx, path+"/send", sendAPIRequest{
-			CallerSessionID: caller,
-			Message:         message,
-			SenderSessionID: caller,
-			UserAuthored:    caller == "",
-		}, nil)
+		return c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{CallerSessionID: caller, Message: message, SenderSessionID: caller, UserAuthored: caller == ""}, nil)
+		})
 	}
 	return c.steerMessage(ctx, path, caller, message, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly)
 }
