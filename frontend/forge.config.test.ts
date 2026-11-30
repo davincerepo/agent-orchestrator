@@ -451,8 +451,12 @@ describe("packaged native dependencies", () => {
 		expect(ignore("/.vite/renderer/main_window/assets/index-RzpjvxTk.js")).toBe(false);
 		expect(ignore("/node_modules")).toBe(false);
 		expect(ignore("/node_modules/better-sqlite3/build/Release/better_sqlite3.node")).toBe(false);
-		expect(ignore("/node_modules/bindings/bindings.js")).toBe(false);
-		expect(ignore("/node_modules/file-uri-to-path/index.js")).toBe(false);
+		expect(ignore("/node_modules/better-sqlite3/prebuilds/win32-x64.node")).toBe(false);
+		// better-sqlite3 v13 loads its Node-API prebuild directly; the legacy
+		// bindings loader and its file-uri-to-path helper are not runtime dependencies.
+		expect(appPackage.dependencies["better-sqlite3"]).toMatch(/^\^?13\./);
+		expect(ignore("/node_modules/bindings/bindings.js")).toBe(true);
+		expect(ignore("/node_modules/file-uri-to-path/index.js")).toBe(true);
 		expect(ignore("/node_modules/react/index.js")).toBe(true);
 		expect(ignore("/src/main.ts")).toBe(true);
 		expect(config.hooks?.prePackage).toBeTypeOf("function");
