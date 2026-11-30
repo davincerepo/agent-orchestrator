@@ -330,6 +330,18 @@ export function patchClaudeBackgroundTasks(adapterPath) {
 	return true;
 }
 
+// Complete background levels also settle tasks when their final edge is lost.
+// Only previously reported background ids count; excluding a foreground call
+// from its first level must not start a notification-cycle grace period.
+function aoObserveHibernationLevel(session, tasks) {
+	const current = new Set(tasks.map(task => task.task_id));
+	if (session.aoHibernateBackgroundIds &&
+		[...session.aoHibernateBackgroundIds].some(id => !current.has(id))) {
+		session.aoTaskEndedAt = Date.now();
+	}
+	session.aoHibernateBackgroundIds = current;
+}
+
 // 0.93 owns task settlement in a helper instead of direct task-id deletions.
 // Keep that lifecycle intact and expose only AO's process-sleep admission RPC.
 export function patchClaudeHibernationCheck(adapterPath) {
@@ -337,14 +349,16 @@ export function patchClaudeHibernationCheck(adapterPath) {
 	const method = '"_ao/session/can_hibernate"';
 	if (source.includes(method)) return false;
 	const registration = ".onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params))";
+	const level = 'case "background_tasks_changed":';
 	const ended = "    session.liveBackgroundTasks.delete(taskId);";
 	const start = source.indexOf("function settleLiveBackgroundTask(session, taskId) {");
 	const end = source.indexOf("\n}", start);
-	if (!source.includes(registration) || start < 0 || end < 0 ||
+	if (!source.includes(registration) || source.split(level).length !== 2 || start < 0 || end < 0 ||
 		!source.slice(start, end).includes(ended) || !source.includes("session.lastSessionState = message.state;")) {
 		throw new Error("claude-agent-acp no longer matches AO's native-task hibernation check");
 	}
-	source = source.slice(0, start) + source.slice(start, end).replace(ended, `${ended}\n    session.aoTaskEndedAt = Date.now();`) + source.slice(end);
+	source = source.slice(0, start) + source.slice(start, end).replace(ended, `${ended}\n    session.aoTaskEndedAt = Date.now();\n    session.aoHibernateBackgroundIds?.delete(taskId);`) + source.slice(end);
+	source = source.replace(level, `${level}\n                                aoObserveHibernationLevel(session, message.tasks);`);
 	const handler = `.onRequest(${method}, { parse: params => params }, (ctx) => {
             const id = ctx.params?.sessionId;
             const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
@@ -353,10 +367,10 @@ export function patchClaudeHibernationCheck(adapterPath) {
             }
             const sdkIdle = session.lastSessionState === undefined || session.lastSessionState === "idle";
             const cyclePending = Date.now() - (session.aoTaskEndedAt ?? 0) < 10000;
-            return { canHibernate: sdkIdle && !cyclePending && !Array.from(session.liveBackgroundTasks.values()).some(task => !task.endedPerLevel) };
+            return { canHibernate: sdkIdle && !cyclePending && !(session.aoHibernateBackgroundIds?.size > 0) && !Array.from(session.liveBackgroundTasks.values()).some(task => !task.endedPerLevel) };
         })
         `;
-	writeFileSync(adapterPath, source.replace(registration, handler + registration));
+	writeFileSync(adapterPath, `${String(aoObserveHibernationLevel)}\n${source.replace(registration, handler + registration)}`);
 	return true;
 }
 
@@ -412,14 +426,16 @@ export function patchClaudeContextUsage(adapterPath) {
 function aoPublishCompaction(notification, publish) {
 	const update = notification.update;
 	if (!["tool_call", "tool_call_update", "compaction_update"].includes(update.sessionUpdate)) return publish(notification);
-	const facts = update.rawOutput ?? {};
+	// AO opts into AIR metadata during initialize, so 0.93 puts compaction
+	// figures and failures here and deliberately omits their rawOutput copy.
+	const facts = update._meta?.jetbrains?.air?.contextCompaction ?? update.rawOutput ?? {};
 	const status = update.status === "in_progress" ? "started" : update.status ?? "completed";
 	const error = update.error ?? facts.error;
 	return publish({
 		sessionId: notification.sessionId,
 		update: {
 			sessionUpdate: "session_info_update",
-			_meta: { "ao/compaction": {
+			_meta: { ...update._meta, "ao/compaction": {
 				status,
 				...(Number.isFinite(facts.preTokens) ? { tokensBefore: facts.preTokens } : {}),
 				...(Number.isFinite(facts.postTokens) ? { tokensAfter: facts.postTokens } : {}),
