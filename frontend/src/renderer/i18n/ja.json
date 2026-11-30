@@ -1,4 +1,9 @@
 {
+	"terminal.parameters.waiting": "デーモンを待機中",
+	"terminal.parameters.checking": "保存済みのパラメーターを確認中…",
+	"terminal.parameters.unconfirmed": "未確認 · ターミナルを開き直して再試行してください",
+	"terminal.parameters.saved": "保存済みのパラメーター",
+	"terminal.parameters.hint": "Codex が最後に保存したパラメーターです。ターミナルでまだ保存されていない変更は、次回開いたときに表示される場合があります。",
 	"chat.draft.excerptTextLimit": "選択したテキストが24 KiBを超えています。短い範囲を選択してください。",
 	"chat.draft.excerptSourceLimit": "取得したソースが24 KiBを超えています。短い範囲を選択してください。",
 	"chat.draft.excerptMessageLimit": "メッセージと抜粋がサイズ上限を超えています。メッセージを短くするか、抜粋を削除してください。",

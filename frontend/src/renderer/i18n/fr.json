@@ -1,4 +1,9 @@
 {
+	"terminal.parameters.waiting": "En attente du daemon",
+	"terminal.parameters.checking": "Vérification des paramètres enregistrés…",
+	"terminal.parameters.unconfirmed": "Non confirmé · rouvrez le terminal pour réessayer",
+	"terminal.parameters.saved": "Paramètres enregistrés",
+	"terminal.parameters.hint": "Derniers paramètres enregistrés par Codex. Les modifications pas encore enregistrées par le terminal pourront apparaître à la prochaine ouverture.",
 	"chat.draft.excerptTextLimit": "Le texte sélectionné dépasse 24 Kio. Sélectionnez un extrait plus court.",
 	"chat.draft.excerptSourceLimit": "La source brute capturée dépasse 24 Kio. Sélectionnez un extrait plus court.",
 	"chat.draft.excerptMessageLimit": "Le message et les extraits dépassent la taille maximale. Raccourcissez le message ou retirez un extrait.",
