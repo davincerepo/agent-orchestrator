@@ -35,6 +35,7 @@ import { baseUrlForHost, connectHost, disconnectHost } from "../lib/host-clients
 import { conversationConfigOptionsQueryKey, conversationQueryKey, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { reviewerConversationQueryKey } from "../hooks/useReviewerConversation";
 import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { terminalModelParametersQueryKey } from "../hooks/useTerminalModelParameters";
 import { shellTerminalsQueryKey, shellTerminalsQueryKeyForHost } from "../hooks/useShellTerminals";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { SessionView } from "./SessionView";
@@ -944,6 +945,7 @@ it("automatically reveals a remote preview after session data finishes loading",
 });
 
 it("opens a TUI host file in a shared center tab and renames on that host", async () => {
+	localGet.mockReset();
 	const requests: Array<{ url: string; method: string }> = [];
 	let title = "Worker";
 	remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
@@ -953,6 +955,7 @@ it("opens a TUI host file in a shared center tab and renames on that host", asyn
 		requests.push({ url: request.url, method: request.method });
 		if (path.endsWith("/projects")) return Response.json({ projects: [{ id: "project-1", name: "Remote", path: "/remote" }] });
 		if (path.endsWith("/sessions") && request.method === "GET") return Response.json({ sessions: [{ id: "session-1", projectId: "project-1", displayName: title, harness: "codex", status: "working", mode: "tui", terminalHandleId: "terminal-1", prs: [] }] });
+		if (path.endsWith("/terminal-model-parameters")) return Response.json({ supported: true, model: "remote-native-model", reasoningEffort: "high", serviceTier: "priority" });
 		if (path.endsWith("/sessions/session-1") && request.method === "PATCH") {
 			title = (await request.json() as { displayName: string }).displayName;
 			return Response.json({});
@@ -964,8 +967,15 @@ it("opens a TUI host file in a shared center tab and renames on that host", asyn
 		return Response.json({});
 	}));
 	await connectHost("http://box-a:3001");
-	renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const localParameters = { supported: true, model: "local-sentinel" };
+	queryClient.setQueryData(terminalModelParametersQueryKey("session-1", "terminal-1"), localParameters);
+	renderRemoteSession(queryClient);
 	expect(await screen.findByTestId("remote-terminal-base")).toHaveTextContent("http://127.0.0.1:4000");
+	await screen.findByText("Model: remote-native-model");
+	expect(requests).toContainEqual({ url: "http://127.0.0.1:4000/api/v1/sessions/session-1/terminal-model-parameters", method: "GET" });
+	expect(queryClient.getQueryData(terminalModelParametersQueryKey("session-1", "terminal-1"))).toEqual(localParameters);
+	expect(queryClient.getQueryData(terminalModelParametersQueryKey("session-1", "terminal-1", "box-a"))).toMatchObject({ model: "remote-native-model" });
 	await userEvent.click(screen.getByRole("button", { name: "Open inspector panel" }));
 	await userEvent.click(screen.getByRole("tab", { name: "Files" }));
 	await userEvent.click(await screen.findByRole("button", { name: "Open full file" }));

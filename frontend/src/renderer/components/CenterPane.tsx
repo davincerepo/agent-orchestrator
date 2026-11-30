@@ -640,10 +640,11 @@ export function CenterPane({
 			{session?.provider === "codex" && (session.mode ?? "tui") === "tui" &&
 				target.kind === "worker" && !workspaceFileActive && !workerInputDisabled ? (
 				<TerminalModelParameters
-					key={`${session.id}:${session.terminalGeneration ?? session.terminalHandleId ?? ""}`}
+					key={`${hostId ?? "local"}:${session.id}:${session.terminalGeneration ?? session.terminalHandleId ?? ""}`}
 					sessionId={session.id}
 					generation={session.terminalGeneration ?? session.terminalHandleId ?? ""}
-					enabled={daemonReady}
+					hostId={hostId}
+					enabled={hostId ? Boolean(remoteBase) : daemonReady}
 				/>
 			) : null}
 			<div
