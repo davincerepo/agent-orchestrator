@@ -1,17 +1,31 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { flipFuses, FuseV1Options, FuseVersion, getCurrentFuseWire } from "@electron/fuses";
 import { _electron as electron } from "playwright";
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const executablePath = resolve(process.argv[2] || join(frontend, "out/Fleet-win32-x64/fleet.exe"));
+const sourceExecutablePath = resolve(process.argv[2] || join(frontend, "out/Fleet-win32-x64/fleet.exe"));
 const labBase = resolve(process.env.AO_FLEET_TEST_ROOT || join(frontend, "out/fleet-smoke"));
 mkdirSync(labBase, { recursive: true });
-const home = mkdtempSync(join(labBase, "user-"));
-const state = join(home, ".ao-fleet");
+const run = mkdtempSync(join(labBase, "run-"));
+const home = join(run, "home");
+// The Windows supervisor pipe uses the state directory's basename globally.
+const state = join(home, `.ao-fleet-smoke-${basename(run)}`);
+const appDirectory = join(run, "app");
+const executablePath = join(appDirectory, basename(sourceExecutablePath));
+const originalFuses = await getCurrentFuseWire(sourceExecutablePath);
+assert.equal(originalFuses.version, FuseVersion.V1);
+assert.equal(originalFuses[FuseV1Options.EnableNodeCliInspectArguments], 48, "packaged application must keep Node CLI inspection disabled");
+console.log(`Preparing isolated packaged application under ${run}`);
+cpSync(dirname(sourceExecutablePath), appDirectory, { recursive: true, errorOnExist: true, force: false });
+// Playwright needs main-process inspection. Only its disposable copy permits it.
+await flipFuses(executablePath, { version: FuseVersion.V1, [FuseV1Options.EnableNodeCliInspectArguments]: true });
+assert.deepEqual(await getCurrentFuseWire(executablePath), { ...originalFuses, [FuseV1Options.EnableNodeCliInspectArguments]: 49 });
+assert.deepEqual(await getCurrentFuseWire(sourceExecutablePath), originalFuses, "smoke preparation modified the original package fuses");
 const officialHome = homedir();
 const protocol = () => spawnSync("reg.exe", ["query", "HKCU\\Software\\Classes\\ao-app\\shell\\open\\command", "/ve"], { encoding: "utf8", windowsHide: true }).stdout;
 const originalProtocol = protocol();
@@ -20,6 +34,7 @@ async function health(port) {
 	catch { return null; }
 }
 const originalDaemon = await health(3001);
+const originalFleetDaemon = await health(13001);
 const env = {
 	...process.env,
 	USERPROFILE: home, HOME: home, CODEX_HOME: join(home, ".codex"),
@@ -29,13 +44,13 @@ const env = {
 	AO_DATA_DIR: join(officialHome, ".ao/data"),
 	AO_RUN_FILE: join(officialHome, ".ao/running.json"),
 	AO_PORT: "3001", AO_DAEMON_COMMAND: "fleet-smoke-must-not-run",
-	AO_FLEET_PORT: "13011", ELECTRON_ENABLE_LOGGING: "1",
+	AO_FLEET_HOME: state, AO_FLEET_PORT: "13011", ELECTRON_ENABLE_LOGGING: "1",
 };
-delete env.AO_FLEET_HOME;
 delete env.AO_SESSION_ID;
 delete env.AO_PROJECT_ID;
 delete env.ELECTRON_RUN_AS_NODE;
 for (const directory of [env.CODEX_HOME, env.APPDATA, env.LOCALAPPDATA, ...["Downloads", "Desktop", "Documents", "Pictures", "Music", "Videos"].map((name) => join(home, name))]) mkdirSync(directory, { recursive: true });
+writeFileSync(join(run, "launch.json"), JSON.stringify({ sourceExecutablePath, executablePath, home, state, originalFuses }, null, 2));
 if (await health(13011)) throw new Error("Smoke port 13011 is already occupied; close the previous test instance first");
 let application;
 let report;
@@ -51,6 +66,17 @@ try {
 	assert.equal(identity.dataDir, join(state, "data"));
 	assert.equal(identity.runFile, join(state, "running.json"));
 	assert.equal(identity.port, "13011");
+	const sqlite = await application.evaluate(({ app }) => {
+		const mainRequire = process.getBuiltinModule("module").createRequire(`${app.getAppPath()}/package.json`);
+		const Database = mainRequire("better-sqlite3");
+		const database = new Database(":memory:");
+		try {
+			return database.prepare("SELECT 1 AS value, sqlite_version() AS version").get();
+		} finally {
+			database.close();
+		}
+	});
+	assert.equal(sqlite.value, 1, "packaged better-sqlite3 could not execute a query");
 	console.log("Fleet profile isolated; waiting for its renderer and daemon.");
 	let page;
 	const deadline = Date.now() + 90_000;
@@ -69,7 +95,8 @@ try {
 	assert.equal(resolve(fleetHealth.executablePath), join(dirname(executablePath), "resources/daemon/ao.exe"));
 	verifiedDaemonPid = fleetHealth.pid;
 	const cli = spawnSync(join(dirname(executablePath), "resources/daemon/ao.exe"), ["session", "ls"], { env, encoding: "utf8", windowsHide: true, timeout: 30_000 });
-	assert.equal(cli.status, 0, `Fleet CLI did not find its daemon under .ao-fleet: ${cli.stderr}`);
+	assert.equal(cli.status, 0, `Fleet CLI did not find its daemon under the isolated state root: ${cli.stderr}`);
+	assert.equal(existsSync(join(home, ".ao-fleet")), false, "Fleet ignored the isolated state root");
 	assert.equal(existsSync(join(home, ".ao/fleet")), false, "Fleet recreated the legacy state root");
 	const updates = await page.evaluate(async () => {
 		await window.ao.updateSettings.set({ enabled: true, channel: "latest", nightlyAck: false, feature: null });
@@ -84,6 +111,29 @@ try {
 	assert.equal(protocol(), originalProtocol, "Fleet modified the official ao-app:// registration");
 	const officialAfter = await health(3001);
 	if (originalDaemon) assert.equal(officialAfter?.pid, originalDaemon.pid, "official daemon changed during Fleet startup");
+	if (originalFleetDaemon) assert.equal((await health(13001))?.pid, originalFleetDaemon.pid, "existing Fleet daemon changed during smoke startup");
+	// Fresh profiles show setup over the shell. Leave it through its real UI,
+	// without signing in, installing tools, or supplying provider credentials.
+	const onboarding = page.getByTestId("first-run-onboarding");
+	await onboarding.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+	const setupDeadline = Date.now() + 60_000;
+	while (await onboarding.isVisible() && Date.now() < setupDeadline) {
+		const confirmation = page.getByRole("dialog", { name: "Skip setup?", exact: true });
+		if (await confirmation.isVisible()) {
+			await confirmation.getByRole("button", { name: "Skip setup", exact: true }).click();
+		} else {
+			for (const name of ["Get started", "Skip setup", "Skip", "Continue"]) {
+				const action = onboarding.getByRole("button", { name, exact: true });
+				if (await action.isVisible() && await action.isEnabled()) {
+					await action.click();
+					break;
+				}
+			}
+		}
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	}
+	assert.equal(await onboarding.isVisible(), false, "could not leave first-run setup without signing in");
+	console.log("Fleet daemon ready; checking Settings and packaged metadata.");
 	// Wait for usable UI, not just the early supervisor-ready notification.
 	await page.getByRole("button", { name: "Settings", exact: true }).first().click({ timeout: 60_000 });
 	await page.getByTestId("settings-page").waitFor();
@@ -128,7 +178,7 @@ try {
 		await application.evaluate(() => { globalThis.__restoreFleetAbout(); delete globalThis.__restoreFleetAbout; delete globalThis.__fleetAbout; });
 	}
 	await page.screenshot({ path: join(home, "fleet.png") });
-	report = { identity, daemon, fleetPid: fleetHealth.pid, officialDaemonPreserved: originalDaemon ? originalDaemon.pid === officialAfter?.pid : "not running", protocolPreserved: true, updates, updatesEntryHidden: true, about, screenshot: join(home, "fleet.png") };
+	report = { sourceExecutablePath, executablePath, originalFuses, originalPackageFusesPreserved: true, identity, sqlite, daemon, fleetPid: fleetHealth.pid, officialDaemonPreserved: originalDaemon ? originalDaemon.pid === officialAfter?.pid : "not running", existingFleetDaemonPreserved: originalFleetDaemon ? true : "not running", protocolPreserved: true, updates, updatesEntryHidden: true, about, screenshot: join(home, "fleet.png") };
 } finally {
 	try {
 		// First-run onboarding can create a durable GitHub login PTY. Close only
@@ -144,14 +194,19 @@ try {
 			}
 		}
 	} finally {
-		if (application) await application.close();
-		writeFileSync(join(home, "electron.log"), messages.join(""));
+		try {
+			if (application) await application.close();
+		} finally {
+			writeFileSync(join(home, "electron.log"), messages.join(""));
+			assert.deepEqual(await getCurrentFuseWire(sourceExecutablePath), originalFuses, "smoke modified the original package fuses");
+		}
 	}
 }
 const stoppedDeadline = Date.now() + 10_000;
 while (Date.now() < stoppedDeadline && await health(13011)) await new Promise((resolve) => setTimeout(resolve, 200));
 assert.equal(await health(13011), null, "Fleet left its app-owned daemon running");
 if (originalDaemon) assert.equal((await health(3001))?.pid, originalDaemon.pid, "closing Fleet stopped the official daemon");
+if (originalFleetDaemon) assert.equal((await health(13001))?.pid, originalFleetDaemon.pid, "closing smoke stopped the existing Fleet daemon");
 report.daemonStoppedOnQuit = true;
 writeFileSync(join(home, "result.json"), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report, null, 2));

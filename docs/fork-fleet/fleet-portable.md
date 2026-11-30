@@ -176,8 +176,12 @@ npm run package:fleet
 npm run test:fleet:packaged
 ```
 
-smoke 使用临时 `USERPROFILE`、独立端口 13011 和空账号目录；故意注入指向官方 AO 的环境变量，验证仍使用 Fleet 自身路径和随包后台程序。检查后台 ready、真实设置页面隐藏 Updates、窗口名称和 Help → About 内容、所有更新命令不可启用自动更新、官方 3001 后台 PID 和协议注册保持不变，以及退出仅关闭 Fleet 的后台进程。结果 JSON、日志和截图保存在 `frontend/out/fleet-smoke/`，可通过 `AO_FLEET_TEST_ROOT` 更换测试输出目录。官方 AO 未运行时报告会明确标记，因此双开验证应在官方 AO 已运行时执行。
+smoke 先将完整应用目录复制到 `frontend/out/fleet-smoke/run-*/app/`，仅在该临时副本中开启 Electron 的 `EnableNodeCliInspectArguments` fuse，供 Playwright 连接主进程；原始目录包和 ZIP 保留生产安全配置，脚本会在准备完成和退出时确认原始可执行文件的 fuse 配置未变。
 
-本次精简和更名通过了类型检查、231 项相关回归测试、真实 Windows x64 打包以及 ZIP 解压后与官方 AO 双开的 smoke，确认窗口名称、About 内容和 Updates 入口行为符合上文。初版曾在 Windows 上运行完整 frontend suite，仍有未解决的测试失败/环境缺口：macOS 路径、Unix socket/权限/可执行位、未安装的独立 landing 依赖，以及两个聊天日期标签断言。完整 suite 不作为“全部通过”报告，macOS/Linux CI 尚未验证。
+测试使用临时 `USERPROFILE`、独立端口 13011、空账号目录，以及位于临时用户目录中、每次名称唯一的 `AO_FLEET_HOME`。Windows supervisor 的命名管道由状态目录名称派生，仅更换用户目录但沿用 `.ao-fleet` 名称仍可能碰到正在运行的 Fleet；唯一目录名称可避免这一冲突。脚本故意注入指向官方 AO 的普通环境变量，验证 Desktop 和随包 CLI 仍使用指定的 Fleet 状态路径和临时副本中的后台程序。
+
+测试通过真实 UI 跳过首次设置，不登录账号、不安装工具。检查后台 ready、主进程加载包内 `better-sqlite3` 并执行内存查询、真实设置页面隐藏 Updates、窗口名称和 Help → About 内容、所有更新命令不可启用自动更新、官方 3001 和已有 Fleet 13001 后台 PID 及协议注册保持不变，以及退出仅关闭本次测试的后台进程。启动配置、结果 JSON、日志和截图保存在本次 `run-*` 目录及其 `home/` 下，可通过 `AO_FLEET_TEST_ROOT` 更换测试输出目录。官方 AO 或已有 Fleet 未运行时报告会明确标记，因此双开验证应在对应应用已运行时执行。
+
+此 smoke 仅验证 Windows 便携包的上述行为，不能代替完整前后端测试。完整测试包含平台相关路径、Unix socket、文件权限和可执行位等环境假设，失败项和缺失依赖应单独报告，不能以打包或 smoke 通过代替。macOS/Linux 构建与行为由各自 CI 单独验证。
 
 注意：上游 Forge hook 会把源目录的 `better-sqlite3` 重建为 Electron ABI。打包后再用 Node 24 跑数据库相关单测前，执行 `npm rebuild better-sqlite3` 恢复 Node ABI；下一次打包会重新准备 Electron ABI。此次恢复后浏览器配置导入相关测试通过。
