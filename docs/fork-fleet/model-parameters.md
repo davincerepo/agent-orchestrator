@@ -13,6 +13,18 @@
 - Claude 网关目录区分"未申报"与"不支持"：`/v1/models` 不带 `capabilities` 的网关模型标记 `effortUnknown`，配置的 effort 原样透传，由 Claude Code（真正的模型元数据所有者，ACP 会话内校验具体档位）接受或拒绝；只有 provider 明确申报档位列表（或明确 `supported:false`）时 AO 才做白名单校验和拒绝。第一方 Anthropic API 的空列表仍是"该模型不支持 effort"的真实答案。
 - Fleet 的 Fast 列通过独立、幂等的 schema 扩展管理，不再占用官方 goose 迁移编号。旧 Fleet 使用过的 0140/0148 仅在确认官方对应 schema 未执行时释放，保留已有 Fast 数据。
 
+## 已替代部分与历史提交
+
+旧提交仍保留在 `main-fleet` 历史中；“已替代”指当前不再保留对应的独立本地实现，不表示整个提交或模型参数功能已撤回。
+
+| 历史实现 | 替代方与移除范围 | 继续保留 |
+| --- | --- | --- |
+| [19ecd87678](https://github.com/davincerepo/agent-orchestrator/commit/19ecd87678) 中旧 composer 添加菜单及收藏项的 Fast 接入 | 官方 [270a201c9e](https://github.com/Untrivial-ai/agent-orchestrator/commit/270a201c9e)（#8877）的参数菜单和 [8349b8138c](https://github.com/Untrivial-ai/agent-orchestrator/commit/8349b8138c)（#9039）的重复入口清理接管菜单结构 | Fast 与持久 `serviceTier` 的映射、项目和角色默认值、会话恢复及原生反显；[83240b9077](https://github.com/davincerepo/agent-orchestrator/commit/83240b9077) 中相关配置入口未整体退役 |
+| 编辑、分支重启时单独覆盖 model/effort 的重复编排 | 官方 [c3e7a1dc1e](https://github.com/Untrivial-ai/agent-orchestrator/commit/c3e7a1dc1e)（#8713）的共享设置 helper 接管覆盖 | Fleet 仅在共享 helper 中补充 `serviceTier`，历史编辑的 Agent 选择与上下文截断见 [edit-provider-switch.md](edit-provider-switch.md) |
+| 本地 Session `reasoning_effort` 字段及业务读写链 | 使用官方 `Session.Effort/effort`，不再维护并行字段 | 旧数据的一次性迁移和独立 Fast schema 扩展 |
+
+不能为移除旧菜单而整笔撤销混合提交，也不能因为旧提交仍可见就重新引入已取消的字段、入口或设置覆盖链。
+
 ## 回显：官方基线与 Fleet 差异
 
 官方按"下一轮参数由谁执行"分层回显，Fleet 保留该分层，只收紧 Codex 侧显示值的来源：
