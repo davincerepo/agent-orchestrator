@@ -2,6 +2,12 @@
 
 分支：`fleet/feat/agent-commands`。消息 steering 使用官方 `ao send --steer`，包括空闲时新建轮次、投递 ID 与结果恢复。
 
+## 已替代的 steer 实现
+
+历史本地版本 `e0030ddbe1` / `e0a2c049f0` 的 `--delivery queue|steer` 及独立投递链已退役，当前使用官方 [3727a229ac](https://github.com/Untrivial-ai/agent-orchestrator/commit/3727a229ac)（#5389）的协议。这两个旧本地提交可从历史引用定位，但不是当前 `main-fleet` 的祖先，不能因为历史分支仍存在就重新引入。
+
+Fleet 继续在官方 send/steer 链上补充下述项目范围校验及 1 MiB 限制；模型参数扩展仍随投递保存。这些扩展未随旧 steer 协议退役。
+
 ## Worker 分派
 
 永远倾向于建立新的 worker，因为更少的无关上下文能提升 worker 的表现。只有一个 worker 刚做的工作需要继续修改时才去复用 worker。
