@@ -1,13 +1,14 @@
 import { useTranslation } from "react-i18next";
 import { useTerminalModelParameters } from "../hooks/useTerminalModelParameters";
 
-export function TerminalModelParameters({ sessionId, generation, enabled }: {
+export function TerminalModelParameters({ sessionId, generation, enabled, hostId }: {
 	sessionId: string;
 	generation: string;
 	enabled: boolean;
+	hostId?: string;
 }) {
 	const { t } = useTranslation();
-	const query = useTerminalModelParameters(sessionId, generation, enabled);
+	const query = useTerminalModelParameters(sessionId, generation, enabled, hostId);
 	// Never present an earlier successful read as confirmed after a failed
 	// refresh, or while this visit is still checking native history.
 	const data = enabled && !query.isError && !query.isFetching ? query.data : undefined;

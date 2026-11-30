@@ -4,8 +4,11 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalModelParameters } from "./TerminalModelParameters";
 
-const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
+const { getMock, remoteGetMock } = vi.hoisted(() => ({ getMock: vi.fn(), remoteGetMock: vi.fn() }));
 vi.mock("../lib/api-client", () => ({ apiClient: { GET: getMock } }));
+vi.mock("../lib/host-clients", () => ({
+	clientForSessionHost: (hostId?: string) => ({ GET: hostId ? remoteGetMock : getMock }),
+}));
 
 const observed = { supported: true, model: "gpt-native", reasoningEffort: "high", serviceTier: "priority" };
 function setup() {
@@ -15,10 +18,30 @@ function setup() {
 const pane = (id = "worker", generation = "launch-1", enabled = true) => (
 	<TerminalModelParameters sessionId={id} generation={generation} enabled={enabled} />
 );
-beforeEach(() => { getMock.mockReset(); });
+beforeEach(() => { getMock.mockReset(); remoteGetMock.mockReset(); });
 afterEach(() => { focusManager.setFocused(undefined); onlineManager.setOnline(true); });
 
 describe("terminal saved model parameters", () => {
+	it("isolates equal terminal IDs and late reads across local and remote hosts", async () => {
+		const options = setup();
+		getMock.mockResolvedValue({ data: { ...observed, model: "local-model" } });
+		const view = render(pane(), options);
+		await screen.findByText("Model: local-model");
+		let finishHostA!: (value: unknown) => void;
+		remoteGetMock.mockReturnValueOnce(new Promise((resolve) => { finishHostA = resolve; }));
+		view.rerender(<TerminalModelParameters sessionId="worker" generation="launch-1" enabled hostId="host-a" />);
+		await waitFor(() => expect(remoteGetMock).toHaveBeenCalledTimes(1));
+		expect(screen.queryByText("Model: local-model")).not.toBeInTheDocument();
+		remoteGetMock.mockResolvedValueOnce({ data: { ...observed, model: "host-b-model" } });
+		view.rerender(<TerminalModelParameters sessionId="worker" generation="launch-1" enabled hostId="host-b" />);
+		await screen.findByText("Model: host-b-model");
+		await act(async () => finishHostA({ data: { ...observed, model: "host-a-model" } }));
+		expect(screen.getByText("Model: host-b-model")).toBeInTheDocument();
+		expect(screen.queryByText("Model: host-a-model")).not.toBeInTheDocument();
+		expect(getMock).toHaveBeenCalledTimes(1);
+		expect(remoteGetMock).toHaveBeenCalledTimes(2);
+	});
+
 	it("checks each entry once, without focus, reconnect, render or polling refresh", async () => {
 		const options = setup(); getMock.mockResolvedValue({ data: observed });
 		const view = render(pane(), options);
